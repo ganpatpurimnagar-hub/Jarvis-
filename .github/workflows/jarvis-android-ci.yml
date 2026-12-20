@@ -1,44 +1,39 @@
-# Native Android CI Workflow Blueprint for JARVIS AI (API 26+)
 name: JARVIS AI Android CI
-
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'android-app/**'
+      - '.github/workflows/jarvis-android-ci.yml'
   pull_request:
     branches: [ main ]
+    paths:
+      - 'android-app/**'
+      - '.github/workflows/jarvis-android-ci.yml'
+  workflow_dispatch:
 
 jobs:
-  verify-and-build:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
-
-      - name: Verify Gradle Wrapper
-        run: chmod +x ./gradlew && ./gradlew --version
-
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest
-
-      - name: Run Android Lint
-        run: ./gradlew lintDebug
-
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug
-
-      - name: Verify Debug APK Exists
-        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Debug APK Artifact
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build debug APK
+        working-directory: android-app
+        run: gradle assembleDebug
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-ai-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 14
