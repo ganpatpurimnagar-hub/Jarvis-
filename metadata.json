@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS AI",
+  "description": "Personal AI assistant workspace and Android architecture blueprint with unified Hindi, Hinglish, and English chat control, multi-agent orchestration, grounded research, and a 50,000-slot capability registry. Created by Jishant Goswami, Made in Rajasthan, India.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

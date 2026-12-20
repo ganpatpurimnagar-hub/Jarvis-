@@ -1,0 +1,209 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-body: 'DM Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --canvas: #f8fafc;
+    --surface: #ffffff;
+    --surface-subtle: #f1f5f9;
+    --border-hairline: #e2e8f0;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent-blue: #1d4ed8;
+    --accent-blue-hover: #1e40af;
+    --accent-green: #047857;
+    --accent-on-primary: #ffffff;
+    --radius-card: 12px;
+    --anim-duration: 180ms;
+    --bg-pattern-image: none;
+  }
+
+  .dark {
+    --canvas: #070b14;
+    --surface: #0e1525;
+    --surface-subtle: #141e33;
+    --border-hairline: #1f2d4a;
+    --text-primary: #f1f5f9;
+    --text-secondary: #b6c4da;
+    --text-muted: #7f92b0;
+    --accent-blue: #3b82f6;
+    --accent-blue-hover: #2563eb;
+    --accent-green: #10b981;
+    --accent-on-primary: #ffffff;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    height: 100%;
+    background-color: var(--canvas);
+    color: var(--text-primary);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-image: var(--bg-pattern-image);
+    background-attachment: fixed;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.jarvis-theme-card {
+  border-radius: var(--radius-card);
+  transition: border-color var(--anim-duration) ease, background-color var(--anim-duration) ease, color var(--anim-duration) ease;
+}
+
+.jarvis-reduce-motion *,
+.jarvis-reduce-motion *::before,
+.jarvis-reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+.jarvis-high-contrast {
+  --border-hairline: #64748b;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.35);
+  border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(127, 146, 176, 0.25);
+}
+
+/* Markdown prose inside chat responses */
+.jarvis-prose {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+
+.jarvis-prose p {
+  margin-bottom: 0.75rem;
+}
+
+.jarvis-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.jarvis-prose h1,
+.jarvis-prose h2,
+.jarvis-prose h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+  color: var(--text-primary);
+}
+
+.jarvis-prose h1 { font-size: 1.15rem; }
+.jarvis-prose h2 { font-size: 1.05rem; }
+.jarvis-prose h3 { font-size: 0.975rem; }
+
+.jarvis-prose ul,
+.jarvis-prose ol {
+  margin: 0.5rem 0 0.75rem 1.25rem;
+}
+
+.jarvis-prose ul { list-style-type: disc; }
+.jarvis-prose ol { list-style-type: decimal; }
+
+.jarvis-prose li {
+  margin-bottom: 0.3rem;
+}
+
+.jarvis-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.3rem;
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.jarvis-prose pre {
+  margin: 0.75rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: 0.5rem;
+  background-color: #0b1120;
+  color: #e2e8f0;
+  overflow-x: auto;
+  border: 1px solid #1e293b;
+}
+
+.jarvis-prose pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: 0.82rem;
+}
+
+.jarvis-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+}
+
+.jarvis-prose th,
+.jarvis-prose td {
+  border: 1px solid var(--border-hairline);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+
+.jarvis-prose th {
+  background-color: var(--surface-subtle);
+  font-weight: 600;
+}
+
+.jarvis-prose a {
+  color: var(--accent-blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
