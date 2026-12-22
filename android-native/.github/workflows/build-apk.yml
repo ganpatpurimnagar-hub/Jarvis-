@@ -1,15 +1,27 @@
-name: Build JARVIS AI Debug APK
+name: Build JARVIS AI Native Android APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, fix/native-apk-ci ]
+    paths:
+      - 'android-native/**'
+      - '.github/workflows/jarvis-android-ci.yml'
   pull_request:
     branches: [ main ]
+    paths:
+      - 'android-native/**'
+      - '.github/workflows/jarvis-android-ci.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-native
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,23 +32,32 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Run Unit Tests
+      - name: Run unit tests
         run: gradle testDebugUnitTest
 
-      - name: Run Android Lint
+      - name: Run Android lint
         run: gradle lintDebug
 
-      - name: Build Debug APK
+      - name: Build native debug APK
         run: gradle assembleDebug
 
-      - name: Upload Debug APK Artifact
+      - name: Verify APK exists and is non-empty
+        run: test -s app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload native APK
         uses: actions/upload-artifact@v4
         with:
-          name: JARVIS-AI-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: JARVIS-AI-native-debug-apk
+          path: android-native/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 14
