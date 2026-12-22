@@ -144,10 +144,10 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                     }
                     lower.contains("battery") || lower.contains("storage") -> {
                         val report = app.deviceDiagnostics.readReport()
-                        "Device: ${report.model}\\nOS: ${report.androidVersion}\\nBattery: ${report.batteryPercent}% (${if (report.isCharging) "Charging" else "Not charging"})\\nFree Storage: ${report.freeStorageGb} GB / ${report.totalStorageGb} GB\\nNetwork: ${report.networkStatus}" to "Native Diagnostics"
+                        "Device: ${report.model}\nOS: ${report.androidVersion}\nBattery: ${report.batteryPercent}% (${if (report.isCharging) "Charging" else "Not charging"})\nFree Storage: ${report.freeStorageGb} GB / ${report.totalStorageGb} GB\nNetwork: ${report.networkStatus}" to "Native Diagnostics"
                     }
                     lower.startsWith("remember ") || lower.contains("yaad rakho") -> {
-                        val clean = text.replace(Regex("^(remember|yaad rakho)\\\\s*", RegexOption.IGNORE_CASE), "")
+                        val clean = text.replace(Regex("^(remember|yaad rakho)\\s*", RegexOption.IGNORE_CASE), "")
                         app.database.memoryDao().upsert(
                             MemoryEntity(UUID.randomUUID().toString(), clean.take(40), clean, "Preference", now)
                         )
