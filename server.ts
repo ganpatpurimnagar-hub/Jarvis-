@@ -111,9 +111,9 @@ function planRouting(prompt: string, enabledAgentIds: string[]): RoutingPlan {
   const p = prompt.toLowerCase();
   const enabled = new Set(enabledAgentIds.length > 0 ? enabledAgentIds : AGENTS.map((a) => a.id));
 
-  // Explicit rule 4 & 5 check: AI photo or video generation banned
+  // Explicit rule 4 & 5 check: AI photo or video generation banned (English + Hindi/Hinglish)
   const blockedMediaRequest =
-    /\b(generate|create|make|banao|draw)\s+(an?\s+)?(ai\s+)?(image|photo|picture|video|reel|animation|art|wallpaper)\b/i.test(
+    /\b(generate|create|make|banao|banado|bana\s+do|draw)\b.{0,24}\b(image|photo|picture|pic|video|reel|animation|art|wallpaper|tasveer|chitra)\b/i.test(
       p
     );
 
@@ -523,17 +523,40 @@ app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
       : [];
 
     const memoriesInput: Array<{ title: string; content: string; category: string }> = Array.isArray(body.memories)
-      ? body.memories.slice(0, 20)
+      ? body.memories
+          .filter((m: unknown): m is Record<string, unknown> => Boolean(m) && typeof m === 'object' && !Array.isArray(m))
+          .slice(0, 20)
+          .map((m: Record<string, unknown>) => ({
+            title: String(m.title ?? ''),
+            content: String(m.content ?? ''),
+            category: String(m.category ?? 'General'),
+          }))
       : [];
 
     const tasksInput: Array<{ title: string; category: string; done: boolean; dueLabel?: string }> = Array.isArray(body.tasks)
-      ? body.tasks.slice(0, 20)
+      ? body.tasks
+          .filter((t: unknown): t is Record<string, unknown> => Boolean(t) && typeof t === 'object' && !Array.isArray(t))
+          .slice(0, 20)
+          .map((t: Record<string, unknown>) => ({
+            title: String(t.title ?? ''),
+            category: String(t.category ?? 'Task'),
+            done: Boolean(t.done),
+            dueLabel: t.dueLabel !== undefined ? String(t.dueLabel) : undefined,
+          }))
       : [];
 
     const attachmentsInput: Array<{ name: string; mimeType: string; size: number; textContent?: string }> = Array.isArray(
       body.attachments
     )
-      ? body.attachments.slice(0, 4)
+      ? body.attachments
+          .filter((a: unknown): a is Record<string, unknown> => Boolean(a) && typeof a === 'object' && !Array.isArray(a))
+          .slice(0, 4)
+          .map((a: Record<string, unknown>) => ({
+            name: String(a.name ?? 'attachment'),
+            mimeType: String(a.mimeType ?? 'application/octet-stream'),
+            size: Number(a.size) || 0,
+            textContent: typeof a.textContent === 'string' ? a.textContent : undefined,
+          }))
       : [];
 
     const deviceSnapshot =
@@ -762,7 +785,7 @@ app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
         ? 'AI provider rate limit or quota reached (429). Please retry shortly or check quota configuration.'
         : isAuth
         ? 'Server-side AI key validation failed. Please verify GEMINI_API_KEY in Settings > Secrets.'
-        : `Upstream AI request failed: ${message}`,
+        : 'Upstream AI request failed. Please try again in a moment.',
     });
   }
 });

@@ -6,6 +6,11 @@ import ai.jarvis.core.database.JarvisDatabase
 import ai.jarvis.core.device.DeviceDiagnostics
 import ai.jarvis.core.preferences.SettingsStore
 import ai.jarvis.core.security.KeyVault
+import ai.jarvis.developer.DeveloperAuthManager
+import ai.jarvis.developer.DeveloperCodeAssistant
+import ai.jarvis.developer.DeveloperGitHubClient
+import ai.jarvis.developer.DeveloperWorkspace
+import java.io.File
 
 class JarvisApp : Application() {
     lateinit var database: JarvisDatabase
@@ -18,6 +23,14 @@ class JarvisApp : Application() {
         private set
     lateinit var orchestrator: JarvisOrchestrator
         private set
+    lateinit var developerAuth: DeveloperAuthManager
+        private set
+    lateinit var developerWorkspace: DeveloperWorkspace
+        private set
+    lateinit var developerGitHub: DeveloperGitHubClient
+        private set
+    lateinit var developerAssistant: DeveloperCodeAssistant
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -25,6 +38,19 @@ class JarvisApp : Application() {
         settingsStore = SettingsStore(this)
         keyVault = KeyVault(this)
         deviceDiagnostics = DeviceDiagnostics(this)
-        orchestrator = JarvisOrchestrator(keyVault)
+        orchestrator = JarvisOrchestrator(
+            keyVault = keyVault,
+            isOnlineProvider = deviceDiagnostics::isOnline
+        )
+        developerAuth = DeveloperAuthManager(this)
+        developerWorkspace = DeveloperWorkspace(
+            workspaceRoot = File(filesDir, "developer_workspace"),
+            historyRoot = File(filesDir, "developer_workspace_history")
+        )
+        developerGitHub = DeveloperGitHubClient(keyVault)
+        developerAssistant = DeveloperCodeAssistant(
+            workspace = developerWorkspace,
+            orchestrator = orchestrator
+        )
     }
 }

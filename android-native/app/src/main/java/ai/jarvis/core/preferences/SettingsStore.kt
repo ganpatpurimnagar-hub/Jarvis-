@@ -65,6 +65,10 @@ class SettingsStore(private val context: Context) {
         context.jarvisDataStore.edit { it[Keys.LARGE_TEXT] = enabled }
     }
 
+    suspend fun setReduceMotion(enabled: Boolean) {
+        context.jarvisDataStore.edit { it[Keys.REDUCE_MOTION] = enabled }
+    }
+
     suspend fun setLanguage(lang: String) {
         context.jarvisDataStore.edit { it[Keys.LANGUAGE] = lang }
     }

@@ -1,39 +1,75 @@
 name: JARVIS AI Android CI
+
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
+      - dept/core-android-reliability-audit
     paths:
-      - 'android-app/**'
+      - 'android-native/**'
       - '.github/workflows/jarvis-android-ci.yml'
   pull_request:
-    branches: [ main ]
+    branches:
+      - main
     paths:
-      - 'android-app/**'
+      - 'android-native/**'
       - '.github/workflows/jarvis-android-ci.yml'
   workflow_dispatch:
 
 jobs:
-  build:
+  verify-and-build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-native
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - name: Build debug APK
-        working-directory: android-app
-        run: gradle assembleDebug
-      - name: Upload APK
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Run Android Lint
+        run: gradle lintDebug --stacktrace
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Verify APK Exists and Print Size
+        run: |
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          echo "APK_BYTES=$(stat -c%s app/build/outputs/apk/debug/app-debug.apk)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Lint Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-ai-lint-report
+          path: android-native/app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-ai-debug-apk
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          path: android-native/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

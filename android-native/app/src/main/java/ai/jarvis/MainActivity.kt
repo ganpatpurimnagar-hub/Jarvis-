@@ -6,19 +6,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.jarvis.core.designsystem.JarvisTheme
 import ai.jarvis.core.designsystem.JarvisThemes
-import ai.jarvis.core.preferences.JarvisSettings
 import ai.jarvis.ui.JarvisRootScreen
+import ai.jarvis.ui.JarvisViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val app = application as JarvisApp
 
         setContent {
-            val settings by app.settingsStore.settingsFlow.collectAsState(initial = JarvisSettings())
+            val vm: JarvisViewModel = viewModel()
+            val settings by vm.settings.collectAsState()
             val activeTheme = JarvisThemes.all.firstOrNull { it.id == settings.themeId }
                 ?: JarvisThemes.all.first()
 
@@ -27,7 +28,7 @@ class MainActivity : ComponentActivity() {
                 amoledMode = settings.amoledMode,
                 largeText = settings.largeText
             ) {
-                JarvisRootScreen(app = app, settings = settings)
+                JarvisRootScreen(viewModel = vm, settings = settings)
             }
         }
     }
