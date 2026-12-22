@@ -3,6 +3,7 @@ package ai.jarvis.core.device
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -61,7 +62,14 @@ class DeviceDiagnostics(private val context: Context) {
     fun toggleTorch(enable: Boolean): Boolean {
         return try {
             val cam = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val backId = cam.cameraIdList.firstOrNull() ?: return false
+            val cameraIds = cam.cameraIdList
+            val backId = cameraIds.firstOrNull { id ->
+                val characteristics = cam.getCameraCharacteristics(id)
+                characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: cameraIds.firstOrNull { id ->
+                cam.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return false
             cam.setTorchMode(backId, enable)
             true
         } catch (_: Exception) {
