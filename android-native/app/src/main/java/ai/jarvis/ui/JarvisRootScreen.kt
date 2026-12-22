@@ -93,6 +93,7 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
     var isSending by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf<String?>(null) }
+    var torchOn by remember { mutableStateOf(false) }
 
     val messages by app.database.messageDao().observeAll().collectAsState(initial = emptyList())
     val memories by app.database.memoryDao().observeAll().collectAsState(initial = emptyList())
@@ -117,6 +118,17 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
             voiceController.startListening(settings.languagePref == "Hindi")
         } else {
             voiceStatus = "Microphone permission denied. Type your command instead."
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            torchOn = app.deviceDiagnostics.toggleTorch(true)
+            if (!torchOn) voiceStatus = "No compatible flashlight is available on this device."
+        } else {
+            voiceStatus = "Camera permission denied. Flashlight was not enabled."
         }
     }
 
@@ -398,7 +410,6 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
 
                 RootTab.DIAGNOSTICS -> {
                     val report = remember { app.deviceDiagnostics.readReport() }
-                    var torchOn by remember { mutableStateOf(false) }
                     Column(
                         modifier = Modifier.fillMaxSize().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -407,8 +418,18 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                         Text("Device: ${report.model}\nOS: ${report.androidVersion}\nBattery: ${report.batteryPercent}% (${if (report.isCharging) "Charging" else "Discharging"})\nFree Storage: ${report.freeStorageGb} GB / ${report.totalStorageGb} GB\nNetwork: ${report.networkStatus}", color = theme.textSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
-                                val next = !torchOn
-                                if (app.deviceDiagnostics.toggleTorch(next)) torchOn = next
+                                if (torchOn) {
+                                    torchOn = app.deviceDiagnostics.toggleTorch(false).not()
+                                    if (torchOn) voiceStatus = "Could not switch the flashlight off."
+                                } else if (ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    torchOn = app.deviceDiagnostics.toggleTorch(true)
+                                    if (!torchOn) voiceStatus = "No compatible flashlight is available on this device."
+                                } else {
+                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                }
                             }) { Text(if (torchOn) "Flashlight Off" else "Flashlight On") }
                             OutlinedButton(onClick = { app.deviceDiagnostics.openWifiSettings() }) { Text("Wi-Fi") }
                             OutlinedButton(onClick = { app.deviceDiagnostics.openBluetoothSettings() }) { Text("Bluetooth") }
