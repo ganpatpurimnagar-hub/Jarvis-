@@ -93,6 +93,7 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
     var isSending by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf<String?>(null) }
+    var torchOn by remember { mutableStateOf(false) }
 
     val messages by app.database.messageDao().observeAll().collectAsState(initial = emptyList())
     val memories by app.database.memoryDao().observeAll().collectAsState(initial = emptyList())
@@ -120,6 +121,17 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
         }
     }
 
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            torchOn = app.deviceDiagnostics.toggleTorch(true)
+            if (!torchOn) voiceStatus = "No compatible flashlight is available on this device."
+        } else {
+            voiceStatus = "Camera permission denied. Flashlight was not enabled."
+        }
+    }
+
     fun sendChat(raw: String) {
         val text = raw.trim()
         if (text.isBlank() || isSending) return
@@ -128,43 +140,61 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
 
         scope.launch {
             isSending = true
-            val now = System.currentTimeMillis()
-            app.database.messageDao().insert(
-                MessageEntity(UUID.randomUUID().toString(), "user", text, "User Input", now)
-            )
+            try {
+                val now = System.currentTimeMillis()
+                app.database.messageDao().insert(
+                    MessageEntity(UUID.randomUUID().toString(), "user", text, "User Input", now)
+                )
 
-            // Instant local one-chat controls (zero latency, works offline!)
-            val lower = text.lowercase()
-            val matchedTheme = if (lower.contains("theme")) JarvisThemes.find(lower) else null
-            val replyPair = when {
-                matchedTheme != null -> {
-                    app.settingsStore.setTheme(matchedTheme.id)
-                    "Theme turant ${matchedTheme.name} par switch kar diya gaya hai." to "Theme Switch"
+                // Instant local one-chat controls (zero latency, works offline!)
+                val lower = text.lowercase()
+                val matchedTheme = if (lower.contains("theme")) JarvisThemes.find(lower) else null
+                val replyPair = when {
+                    matchedTheme != null -> {
+                        app.settingsStore.setTheme(matchedTheme.id)
+                        "Theme turant ${matchedTheme.name} par switch kar diya gaya hai." to "Theme Switch"
+                    }
+                    lower.contains("battery") || lower.contains("storage") -> {
+                        val report = app.deviceDiagnostics.readReport()
+                        "Device: ${report.model}\nOS: ${report.androidVersion}\nBattery: ${report.batteryPercent}% (${if (report.isCharging) "Charging" else "Not charging"})\nFree Storage: ${report.freeStorageGb} GB / ${report.totalStorageGb} GB\nNetwork: ${report.networkStatus}" to "Native Diagnostics"
+                    }
+                    lower.startsWith("remember ") || lower.contains("yaad rakho") -> {
+                        val clean = text.replace(Regex("^(remember|yaad rakho)\\s*", RegexOption.IGNORE_CASE), "")
+                        app.database.memoryDao().upsert(
+                            MemoryEntity(UUID.randomUUID().toString(), clean.take(40), clean, "Preference", now)
+                        )
+                        "Memory mein save kar diya: $clean" to "Memory Saved"
+                    }
+                    else -> {
+                        val out = app.orchestrator.respond(text, settings.languagePref, settings.offlineOnly)
+                        out.text to out.intent
+                    }
                 }
-                lower.contains("battery") || lower.contains("storage") -> {
-                    val r = app.deviceDiagnostics.readReport()
-                    "Device: ${r.model}\nOS: ${r.androidVersion}\nBattery: ${r.batteryPercent}% (${if (r.isCharging) "Charging" else "Not charging"})\nFree Storage: ${r.freeStorageGb} GB / ${r.totalStorageGb} GB\nNetwork: ${r.networkStatus}" to "Native Diagnostics"
+
+                app.database.messageDao().insert(
+                    MessageEntity(UUID.randomUUID().toString(), "assistant", replyPair.first, replyPair.second, System.currentTimeMillis())
+                )
+                if (settings.autoSpeak) {
+                    voiceController.speak(replyPair.first, settings.speechRate, settings.languagePref == "Hindi")
                 }
-                lower.startsWith("remember ") || lower.contains("yaad rakho") -> {
-                    val clean = text.replace(Regex("^(remember|yaad rakho)\\s*", RegexOption.IGNORE_CASE), "")
-                    app.database.memoryDao().upsert(
-                        MemoryEntity(UUID.randomUUID().toString(), clean.take(40), clean, "Preference", now)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val safeMessage = error.message?.take(180)?.takeIf { it.isNotBlank() }
+                    ?: "Please check the device state and try again."
+                runCatching {
+                    app.database.messageDao().insert(
+                        MessageEntity(
+                            UUID.randomUUID().toString(),
+                            "assistant",
+                            "JARVIS could not complete that request: $safeMessage",
+                            "Runtime Error",
+                            System.currentTimeMillis()
+                        )
                     )
-                    "Memory mein save kar diya: $clean" to "Memory Saved"
                 }
-                else -> {
-                    val out = app.orchestrator.respond(text, settings.languagePref, settings.offlineOnly)
-                    out.text to out.intent
-                }
+            } finally {
+                isSending = false
             }
-
-            app.database.messageDao().insert(
-                MessageEntity(UUID.randomUUID().toString(), "assistant", replyPair.first, replyPair.second, System.currentTimeMillis())
-            )
-            if (settings.autoSpeak) {
-                voiceController.speak(replyPair.first, settings.speechRate, settings.languagePref == "Hindi")
-            }
-            isSending = false
         }
     }
 
@@ -380,7 +410,6 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
 
                 RootTab.DIAGNOSTICS -> {
                     val report = remember { app.deviceDiagnostics.readReport() }
-                    var torchOn by remember { mutableStateOf(false) }
                     Column(
                         modifier = Modifier.fillMaxSize().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -389,8 +418,21 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                         Text("Device: ${report.model}\nOS: ${report.androidVersion}\nBattery: ${report.batteryPercent}% (${if (report.isCharging) "Charging" else "Discharging"})\nFree Storage: ${report.freeStorageGb} GB / ${report.totalStorageGb} GB\nNetwork: ${report.networkStatus}", color = theme.textSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
-                                val next = !torchOn
-                                if (app.deviceDiagnostics.toggleTorch(next)) torchOn = next
+                                if (torchOn) {
+                                    if (app.deviceDiagnostics.toggleTorch(false)) {
+                                        torchOn = false
+                                    } else {
+                                        voiceStatus = "Could not switch the flashlight off."
+                                    }
+                                } else if (ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    torchOn = app.deviceDiagnostics.toggleTorch(true)
+                                    if (!torchOn) voiceStatus = "No compatible flashlight is available on this device."
+                                } else {
+                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                }
                             }) { Text(if (torchOn) "Flashlight Off" else "Flashlight On") }
                             OutlinedButton(onClick = { app.deviceDiagnostics.openWifiSettings() }) { Text("Wi-Fi") }
                             OutlinedButton(onClick = { app.deviceDiagnostics.openBluetoothSettings() }) { Text("Bluetooth") }
