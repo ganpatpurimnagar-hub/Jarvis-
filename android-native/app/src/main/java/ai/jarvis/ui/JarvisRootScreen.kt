@@ -419,8 +419,11 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
                                 if (torchOn) {
-                                    torchOn = app.deviceDiagnostics.toggleTorch(false).not()
-                                    if (torchOn) voiceStatus = "Could not switch the flashlight off."
+                                    if (app.deviceDiagnostics.toggleTorch(false)) {
+                                        torchOn = false
+                                    } else {
+                                        voiceStatus = "Could not switch the flashlight off."
+                                    }
                                 } else if (ContextCompat.checkSelfPermission(
                                         context, Manifest.permission.CAMERA
                                     ) == PackageManager.PERMISSION_GRANTED
