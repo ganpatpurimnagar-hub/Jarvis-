@@ -21,7 +21,10 @@ data class JarvisSettings(
     val autoSpeak: Boolean = false,
     val offlineOnly: Boolean = false,
     val requireApproval: Boolean = true,
-    val customAccentHex: String = "#38BDF8"
+    val customAccentHex: String = "",
+    val customButtonTextHex: String = "",
+    val customIconHex: String = "",
+    val customButtonBorderHex: String = ""
 )
 
 class SettingsStore(private val context: Context) {
@@ -36,6 +39,9 @@ class SettingsStore(private val context: Context) {
         val OFFLINE_ONLY = booleanPreferencesKey("offline_only")
         val REQUIRE_APPROVAL = booleanPreferencesKey("require_approval")
         val CUSTOM_ACCENT = stringPreferencesKey("custom_accent_hex")
+        val CUSTOM_BUTTON_TEXT = stringPreferencesKey("custom_button_text_hex")
+        val CUSTOM_ICON = stringPreferencesKey("custom_icon_hex")
+        val CUSTOM_BUTTON_BORDER = stringPreferencesKey("custom_button_border_hex")
     }
 
     val settingsFlow: Flow<JarvisSettings> = context.jarvisDataStore.data.map { p ->
@@ -49,7 +55,10 @@ class SettingsStore(private val context: Context) {
             autoSpeak = p[Keys.AUTO_SPEAK] ?: false,
             offlineOnly = p[Keys.OFFLINE_ONLY] ?: false,
             requireApproval = p[Keys.REQUIRE_APPROVAL] ?: true,
-            customAccentHex = p[Keys.CUSTOM_ACCENT] ?: "#38BDF8"
+            customAccentHex = p[Keys.CUSTOM_ACCENT] ?: "",
+            customButtonTextHex = p[Keys.CUSTOM_BUTTON_TEXT] ?: "",
+            customIconHex = p[Keys.CUSTOM_ICON] ?: "",
+            customButtonBorderHex = p[Keys.CUSTOM_BUTTON_BORDER] ?: ""
         )
     }
 
@@ -91,5 +100,23 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setCustomAccent(hex: String) {
         context.jarvisDataStore.edit { it[Keys.CUSTOM_ACCENT] = hex }
+    }
+
+    suspend fun setThemeColors(
+        buttonHex: String,
+        buttonTextHex: String,
+        iconHex: String,
+        buttonBorderHex: String
+    ) {
+        context.jarvisDataStore.edit {
+            it[Keys.CUSTOM_ACCENT] = buttonHex
+            it[Keys.CUSTOM_BUTTON_TEXT] = buttonTextHex
+            it[Keys.CUSTOM_ICON] = iconHex
+            it[Keys.CUSTOM_BUTTON_BORDER] = buttonBorderHex
+        }
+    }
+
+    suspend fun resetThemeColors() {
+        setThemeColors("", "", "", "")
     }
 }

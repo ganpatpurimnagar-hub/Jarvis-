@@ -82,6 +82,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import ai.jarvis.core.database.MemoryEntity
 import ai.jarvis.core.designsystem.JarvisThemes
 import ai.jarvis.core.designsystem.LocalJarvisTheme
+import ai.jarvis.core.designsystem.isValidThemeHex
+import ai.jarvis.core.designsystem.parseThemeColor
 import ai.jarvis.core.preferences.JarvisSettings
 import ai.jarvis.feature.voice.VoiceController
 import java.util.Locale
@@ -321,7 +323,7 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                                                 Icon(
                                                     Icons.Default.VolumeUp,
                                                     contentDescription = "Speak",
-                                                    tint = theme.accentPrimary
+                                                    tint = theme.accentSecondary
                                                 )
                                             }
                                         }
@@ -395,7 +397,7 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                                 Icon(
                                     if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
                                     contentDescription = "Voice Input",
-                                    tint = if (isListening) theme.accentSecondary else theme.accentPrimary
+                                    tint = theme.accentSecondary
                                 )
                             }
                             if (isSending) {
@@ -418,7 +420,7 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Send,
                                         contentDescription = "Send",
-                                        tint = theme.accentPrimary
+                                        tint = theme.accentSecondary
                                     )
                                 }
                             }
@@ -578,7 +580,7 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                                     Icon(
                                         Icons.Default.Refresh,
                                         contentDescription = "Refresh Diagnostics",
-                                        tint = theme.accentPrimary
+                                        tint = theme.accentSecondary
                                     )
                                 }
                             }
@@ -635,6 +637,16 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                 RootTab.SETTINGS -> {
                     var apiKeyInput by remember { mutableStateOf("") }
                     var themeSearch by remember { mutableStateOf("") }
+                    var themeButtonHex by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
+                    var themeButtonTextHex by remember(settings.customButtonTextHex) { mutableStateOf(settings.customButtonTextHex) }
+                    var themeIconHex by remember(settings.customIconHex) { mutableStateOf(settings.customIconHex) }
+                    var themeBorderHex by remember(settings.customButtonBorderHex) { mutableStateOf(settings.customButtonBorderHex) }
+                    var themeStudioMessage by remember { mutableStateOf("") }
+
+                    val previewButtonColor = parseThemeColor(themeButtonHex) ?: theme.accentPrimary
+                    val previewButtonTextColor = parseThemeColor(themeButtonTextHex) ?: theme.onAccent
+                    val previewIconColor = parseThemeColor(themeIconHex) ?: theme.accentSecondary
+                    val previewBorderColor = parseThemeColor(themeBorderHex) ?: theme.border
                     var keySavedNote by remember {
                         mutableStateOf(
                             viewModel.keyVaultLastError()
@@ -773,6 +785,99 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                             ) {
                                 Text("Offline-Only Mode", color = theme.textPrimary)
                                 Switch(checked = settings.offlineOnly, onCheckedChange = viewModel::setOfflineOnly)
+                            }
+                            HorizontalDivider(color = theme.border, modifier = Modifier.padding(vertical = 8.dp))
+                            Text(
+                                "Theme Studio",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = theme.textPrimary
+                            )
+                            Text(
+                                "Keep the clean JARVIS Ultra Pro Max look. Customize every app button together, plus button text, icons and outlines. Use HEX colours such as #3B82F6.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = theme.textMuted
+                            )
+                            OutlinedTextField(
+                                value = themeButtonHex,
+                                onValueChange = { themeButtonHex = it },
+                                label = { Text("All button backgrounds") },
+                                placeholder = { Text("Theme default") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = themeButtonTextHex,
+                                onValueChange = { themeButtonTextHex = it },
+                                label = { Text("Button text colour") },
+                                placeholder = { Text("Theme default") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = themeIconHex,
+                                onValueChange = { themeIconHex = it },
+                                label = { Text("Button and action icon colour") },
+                                placeholder = { Text("Theme default") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = themeBorderHex,
+                                onValueChange = { themeBorderHex = it },
+                                label = { Text("Button and outline colour") },
+                                placeholder = { Text("Theme default") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(previewButtonColor)
+                                        .border(1.dp, previewBorderColor, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Button preview", color = previewButtonTextColor, fontWeight = FontWeight.SemiBold)
+                                }
+                                Icon(
+                                    Icons.Default.Settings,
+                                    contentDescription = "Theme icon preview",
+                                    tint = previewIconColor,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = {
+                                    val values = listOf(themeButtonHex, themeButtonTextHex, themeIconHex, themeBorderHex)
+                                    if (values.any { it.isNotBlank() && !isValidThemeHex(it) }) {
+                                        themeStudioMessage = "Invalid HEX value. Use #RRGGBB or #AARRGGBB."
+                                    } else {
+                                        viewModel.setThemeColors(
+                                            buttonHex = themeButtonHex.trim(),
+                                            buttonTextHex = themeButtonTextHex.trim(),
+                                            iconHex = themeIconHex.trim(),
+                                            buttonBorderHex = themeBorderHex.trim()
+                                        )
+                                        themeStudioMessage = "Theme colours saved."
+                                    }
+                                }) { Text("Save Colours") }
+                                OutlinedButton(onClick = {
+                                    viewModel.resetThemeColors()
+                                    themeButtonHex = ""
+                                    themeButtonTextHex = ""
+                                    themeIconHex = ""
+                                    themeBorderHex = ""
+                                    themeStudioMessage = "Using selected theme defaults."
+                                }) { Text("Reset") }
+                            }
+                            if (themeStudioMessage.isNotBlank()) {
+                                Text(themeStudioMessage, color = theme.textSecondary, style = MaterialTheme.typography.bodySmall)
                             }
                             HorizontalDivider(color = theme.border, modifier = Modifier.padding(vertical = 8.dp))
                             Text(

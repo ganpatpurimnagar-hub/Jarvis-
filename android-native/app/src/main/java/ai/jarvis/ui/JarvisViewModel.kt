@@ -329,6 +329,26 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { app.settingsStore.setTheme(themeId) }
     }
 
+    fun setThemeColors(
+        buttonHex: String,
+        buttonTextHex: String,
+        iconHex: String,
+        buttonBorderHex: String
+    ) {
+        viewModelScope.launch {
+            app.settingsStore.setThemeColors(
+                buttonHex = buttonHex,
+                buttonTextHex = buttonTextHex,
+                iconHex = iconHex,
+                buttonBorderHex = buttonBorderHex
+            )
+        }
+    }
+
+    fun resetThemeColors() {
+        viewModelScope.launch { app.settingsStore.resetThemeColors() }
+    }
+
     fun setAmoled(enabled: Boolean) {
         viewModelScope.launch { app.settingsStore.setAmoled(enabled) }
     }
