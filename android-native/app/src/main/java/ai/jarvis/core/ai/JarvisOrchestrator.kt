@@ -34,15 +34,10 @@ class JarvisOrchestrator(
         languagePref: String,
         offlineOnly: Boolean
     ): OrchestratorReply = withContext(Dispatchers.IO) {
-        val lower = userMessage.lowercase()
-
-        // Policy exclusion: AI photo & video generation banned
-        val blockedMedia = Regex("(generate|create|make|banao).*(image|photo|picture|video|reel)").containsMatchIn(lower)
-        if (blockedMedia) {
-            return@withContext OrchestratorReply(
-                text = "JARVIS AI specification ke mutabik AI photo generation aur AI video generation is app mein shamil nahi hain.",
-                intent = "Policy Enforcement"
-            )
+        // Policy exclusion first — pure function, no side effects
+        val policyBlock = Policy.evaluateMediaGeneration(userMessage)
+        if (policyBlock != null) {
+            return@withContext policyBlock
         }
 
         if (offlineOnly) {
@@ -105,6 +100,27 @@ class JarvisOrchestrator(
             }
         }.getOrElse { err ->
             OrchestratorReply("Network error: ${err.message ?: "Unable to connect"}", "Network Error")
+        }
+    }
+
+    /**
+     * Pure policy evaluation — unit-testable without Android Context or network.
+     * Product rule: AI photo and video generation are permanently excluded.
+     */
+    object Policy {
+        private val BLOCKED_MEDIA = Regex(
+            "(generate|create|make|banao).*(image|photo|picture|video|reel)",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun evaluateMediaGeneration(userMessage: String): OrchestratorReply? {
+            if (BLOCKED_MEDIA.containsMatchIn(userMessage)) {
+                return OrchestratorReply(
+                    text = "JARVIS AI specification ke mutabik AI photo generation aur AI video generation is app mein shamil nahi hain.",
+                    intent = "Policy Enforcement"
+                )
+            }
+            return null
         }
     }
 }
