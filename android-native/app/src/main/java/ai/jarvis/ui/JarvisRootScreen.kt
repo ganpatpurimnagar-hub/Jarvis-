@@ -634,6 +634,8 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
 
                 RootTab.SETTINGS -> {
                     var apiKeyInput by remember { mutableStateOf("") }
+                    var customAccentInput by remember(settings.customAccentHex) { mutableStateOf(settings.customAccentHex) }
+                    var customAccentNote by remember { mutableStateOf("Custom accent applies to the Custom Studio theme.") }
                     var themeSearch by remember { mutableStateOf("") }
                     var keySavedNote by remember {
                         mutableStateOf(
@@ -775,6 +777,26 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                                 Switch(checked = settings.offlineOnly, onCheckedChange = viewModel::setOfflineOnly)
                             }
                             HorizontalDivider(color = theme.border, modifier = Modifier.padding(vertical = 8.dp))
+                            Text("Custom Studio Accent", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
+                            OutlinedTextField(
+                                value = customAccentInput,
+                                onValueChange = { customAccentInput = it },
+                                label = { Text("Accent color (HEX)") },
+                                placeholder = { Text("#38BDF8") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Button(onClick = {
+                                    customAccentNote = if (viewModel.setCustomAccent(customAccentInput)) {
+                                        "Custom accent saved. Select Custom Studio to apply it."
+                                    } else {
+                                        "Invalid HEX color. Use #RRGGBB or #AARRGGBB."
+                                    }
+                                }) { Text("Save Accent") }
+                                Text(customAccentNote, style = MaterialTheme.typography.bodySmall, color = theme.textMuted)
+                            }
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 "All 20 Native Themes (${filteredThemes.size}/20)",
                                 style = MaterialTheme.typography.titleMedium,
