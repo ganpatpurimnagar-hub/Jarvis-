@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Restrained cyan/blue and green identity, kept inside adaptive-icon safe zone. -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#087CFF"
+        android:strokeWidth="2.2"
+        android:pathData="M54,13 A41,41 0,1 0,88 32" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#18E878"
+        android:strokeWidth="2.2"
+        android:pathData="M88,32 A41,41 0,0 0,54 13" />
+
+    <path
+        android:fillColor="#EAF4FF"
+        android:pathData="M39,29 L69,29 L69,66 C69,79 60,87 47,87 C37,87 29,82 25,74 L35,67 C38,72 42,75 48,75 C55,75 59,71 59,64 L59,40 L39,40 Z" />
+
+    <path
+        android:fillColor="#087CFF"
+        android:pathData="M39,29 L69,29 L69,35 L39,35 Z" />
+
+    <path
+        android:fillColor="#18E878"
+        android:pathData="M18,66 C34,79 68,79 90,47 C74,73 42,91 18,66 Z" />
+
+    <path
+        android:fillColor="#00CFFF"
+        android:pathData="M18,66 C34,79 68,79 90,47 C84,61 72,73 58,79 C42,85 27,80 18,66 Z" />
+
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,17 L58,17 L58,21 L50,21 Z" />
+</vector>
