@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.jarvis.core.designsystem.JarvisTheme
 import ai.jarvis.core.designsystem.JarvisThemes
+import ai.jarvis.core.designsystem.parseThemeColor
 import ai.jarvis.ui.JarvisRootScreen
 import ai.jarvis.ui.JarvisViewModel
 
@@ -26,7 +27,11 @@ class MainActivity : ComponentActivity() {
             JarvisTheme(
                 spec = activeTheme,
                 amoledMode = settings.amoledMode,
-                largeText = settings.largeText
+                largeText = settings.largeText,
+                buttonColorOverride = settings.customAccentHex.takeIf { it.isNotBlank() }?.let(::parseThemeColor),
+                buttonTextColorOverride = settings.customButtonTextHex.takeIf { it.isNotBlank() }?.let(::parseThemeColor),
+                iconColorOverride = settings.customIconHex.takeIf { it.isNotBlank() }?.let(::parseThemeColor),
+                buttonBorderColorOverride = settings.customButtonBorderHex.takeIf { it.isNotBlank() }?.let(::parseThemeColor)
             ) {
                 JarvisRootScreen(viewModel = vm, settings = settings)
             }
