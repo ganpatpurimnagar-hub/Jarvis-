@@ -166,7 +166,16 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                         "Memory mein save kar diya: $clean" to "Memory Saved"
                     }
                     else -> {
-                        val out = app.orchestrator.respond(text, settings.languagePref, settings.offlineOnly)
+                        // Build recent history for context-aware replies
+                        val history = messages
+                            .takeLast(12)
+                            .map { it.role to it.content }
+                        val out = app.orchestrator.respond(
+                            userMessage = text,
+                            languagePref = settings.languagePref,
+                            offlineOnly = settings.offlineOnly,
+                            conversationHistory = history
+                        )
                         out.text to out.intent
                     }
                 }
@@ -378,31 +387,23 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(theme.cornerRadiusDp.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(theme.surface)
-                                    .border(1.dp, theme.border, RoundedCornerShape(theme.cornerRadiusDp.dp))
-                                    .clickable { scope.launch { app.database.taskDao().setDone(task.id, !task.done) } }
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .border(1.dp, theme.border, RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(task.title, color = if (task.done) theme.textMuted else theme.textPrimary)
-                                Text(if (task.done) "Done" else "Open", color = theme.accentSecondary)
-                            }
-                        }
-                        item {
-                            HorizontalDivider(color = theme.border, modifier = Modifier.padding(vertical = 8.dp))
-                            Text("Saved Memories (${memories.size})", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
-                        }
-                        items(memories, key = { it.id }) { m ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(theme.cornerRadiusDp.dp))
-                                    .background(theme.surface)
-                                    .padding(12.dp)
-                            ) {
-                                Text(m.title, fontWeight = FontWeight.SemiBold, color = theme.textPrimary)
-                                Text(m.content, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                                Text(
+                                    task.title,
+                                    modifier = Modifier.weight(1f),
+                                    color = if (task.done) theme.textMuted else theme.textPrimary,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Button(onClick = {
+                                    scope.launch { app.database.taskDao().setDone(task.id, !task.done) }
+                                }) {
+                                    Text(if (task.done) "Undo" else "Done")
+                                }
                             }
                         }
                     }
@@ -411,121 +412,126 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                 RootTab.DIAGNOSTICS -> {
                     val report = remember { app.deviceDiagnostics.readReport() }
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Native Android Diagnostics", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
-                        Text("Device: ${report.model}\nOS: ${report.androidVersion}\nBattery: ${report.batteryPercent}% (${if (report.isCharging) "Charging" else "Discharging"})\nFree Storage: ${report.freeStorageGb} GB / ${report.totalStorageGb} GB\nNetwork: ${report.networkStatus}", color = theme.textSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                if (torchOn) {
-                                    if (app.deviceDiagnostics.toggleTorch(false)) {
-                                        torchOn = false
-                                    } else {
-                                        voiceStatus = "Could not switch the flashlight off."
-                                    }
-                                } else if (ContextCompat.checkSelfPermission(
-                                        context, Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    torchOn = app.deviceDiagnostics.toggleTorch(true)
-                                    if (!torchOn) voiceStatus = "No compatible flashlight is available on this device."
-                                } else {
-                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                                }
-                            }) { Text(if (torchOn) "Flashlight Off" else "Flashlight On") }
-                            OutlinedButton(onClick = { app.deviceDiagnostics.openWifiSettings() }) { Text("Wi-Fi") }
-                            OutlinedButton(onClick = { app.deviceDiagnostics.openBluetoothSettings() }) { Text("Bluetooth") }
+                        Text("Device Diagnostics", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
+                        Text("Model: ${report.model}", color = theme.textSecondary)
+                        Text("Android: ${report.androidVersion}", color = theme.textSecondary)
+                        Text("Battery: ${report.batteryPercent}% (${if (report.isCharging) "Charging" else "Not charging"})", color = theme.textSecondary)
+                        Text("Storage: ${report.freeStorageGb} GB free / ${report.totalStorageGb} GB", color = theme.textSecondary)
+                        Text("Network: ${report.networkStatus}", color = theme.textSecondary)
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                torchOn = app.deviceDiagnostics.toggleTorch(!torchOn)
+                            } else {
+                                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        }) {
+                            Text(if (torchOn) "Turn Flashlight Off" else "Turn Flashlight On")
                         }
                     }
                 }
 
                 RootTab.SETTINGS -> {
                     var apiKeyInput by remember { mutableStateOf("") }
-                    var keySavedNote by remember { mutableStateOf(if (app.keyVault.hasGeminiApiKey()) "Encrypted key stored in Android Keystore." else "No API key stored yet.") }
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item {
-                            Text("API Key Vault (Android Keystore)", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
-                            Text(keySavedNote, style = MaterialTheme.typography.bodySmall, color = theme.textMuted)
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(
-                                value = apiKeyInput,
-                                onValueChange = { apiKeyInput = it },
-                                visualTransformation = PasswordVisualTransformation(),
-                                placeholder = { Text("Enter your Gemini API key") },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(6.dp))
+                        Text("Settings", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
+
+                        Text("Theme", color = theme.textMuted, style = MaterialTheme.typography.bodySmall)
+                        JarvisThemes.all.chunked(2).forEach { rowThemes ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    if (apiKeyInput.isNotBlank()) {
-                                        app.keyVault.saveGeminiApiKey(apiKeyInput)
-                                        apiKeyInput = ""
-                                        keySavedNote = "Saved encrypted with AES-256-GCM."
+                                rowThemes.forEach { t ->
+                                    OutlinedButton(
+                                        onClick = { scope.launch { app.settingsStore.setTheme(t.id) } },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(t.name, maxLines = 1)
                                     }
-                                }) { Text("Save Key") }
-                                OutlinedButton(onClick = {
-                                    app.keyVault.clearGeminiApiKey()
-                                    keySavedNote = "API key cleared."
-                                }) { Text("Clear") }
-                            }
-                            HorizontalDivider(color = theme.border, modifier = Modifier.padding(vertical = 8.dp))
-                        }
-
-                        item {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("AMOLED Pure Black", color = theme.textPrimary)
-                                Switch(checked = settings.amoledMode, onCheckedChange = { v -> scope.launch { app.settingsStore.setAmoled(v) } })
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Large Text", color = theme.textPrimary)
-                                Switch(checked = settings.largeText, onCheckedChange = { v -> scope.launch { app.settingsStore.setLargeText(v) } })
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Auto-Speak Replies", color = theme.textPrimary)
-                                Switch(checked = settings.autoSpeak, onCheckedChange = { v -> scope.launch { app.settingsStore.setAutoSpeak(v) } })
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Offline-Only Mode", color = theme.textPrimary)
-                                Switch(checked = settings.offlineOnly, onCheckedChange = { v -> scope.launch { app.settingsStore.setOfflineOnly(v) } })
-                            }
-                            HorizontalDivider(color = theme.border, modifier = Modifier.padding(vertical = 8.dp))
-                            Text("All 20 Native Themes", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
-                        }
-
-                        items(JarvisThemes.all, key = { it.id }) { spec ->
-                            val selected = settings.themeId == spec.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(spec.cornerRadiusDp.dp))
-                                    .background(spec.surface)
-                                    .border(
-                                        if (selected) 2.dp else 1.dp,
-                                        if (selected) spec.accentPrimary else spec.border,
-                                        RoundedCornerShape(spec.cornerRadiusDp.dp)
-                                    )
-                                    .clickable { scope.launch { app.settingsStore.setTheme(spec.id) } }
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${spec.number}. ${spec.name}", fontWeight = FontWeight.SemiBold, color = spec.textPrimary)
-                                    Text(spec.tagline, style = MaterialTheme.typography.bodySmall, color = spec.textSecondary)
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(spec.accentPrimary)
-                                )
                             }
+                        }
+
+                        HorizontalDivider(color = theme.border)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("AMOLED Black", color = theme.textPrimary)
+                            Switch(
+                                checked = settings.amoledMode,
+                                onCheckedChange = { scope.launch { app.settingsStore.setAmoledMode(it) } }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Large Text", color = theme.textPrimary)
+                            Switch(
+                                checked = settings.largeText,
+                                onCheckedChange = { scope.launch { app.settingsStore.setLargeText(it) } }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Auto Speak", color = theme.textPrimary)
+                            Switch(
+                                checked = settings.autoSpeak,
+                                onCheckedChange = { scope.launch { app.settingsStore.setAutoSpeak(it) } }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Offline Only", color = theme.textPrimary)
+                            Switch(
+                                checked = settings.offlineOnly,
+                                onCheckedChange = { scope.launch { app.settingsStore.setOfflineOnly(it) } }
+                            )
+                        }
+
+                        HorizontalDivider(color = theme.border)
+
+                        Text("API Vault (Gemini Key)", color = theme.textMuted, style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = apiKeyInput,
+                            onValueChange = { apiKeyInput = it },
+                            placeholder = { Text("Paste Gemini API key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Button(onClick = {
+                            if (apiKeyInput.isNotBlank()) {
+                                app.keyVault.saveGeminiApiKey(apiKeyInput.trim())
+                                apiKeyInput = ""
+                                voiceStatus = "API key securely saved in Android Keystore."
+                            }
+                        }) {
+                            Text("Save Key Securely")
+                        }
+                        if (app.keyVault.hasGeminiApiKey()) {
+                            Text("Key is present (encrypted)", color = theme.accentPrimary, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
