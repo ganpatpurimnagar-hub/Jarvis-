@@ -23,7 +23,9 @@ class JarvisOrchestratorPolicyTest {
             "create AI video",
             "make me a photo",
             "Generate Image Please",
-            "CREATE A VIDEO REEL"
+            "CREATE A VIDEO REEL",
+            "draw a picture of iron man",
+            "bana ek photo"
         )
 
         blockedPhrases.forEach { phrase ->
@@ -38,7 +40,8 @@ class JarvisOrchestratorPolicyTest {
                 "Reply must mention the restriction for: $phrase",
                 reply.text.contains("photo", ignoreCase = true) ||
                     reply.text.contains("video", ignoreCase = true) ||
-                    reply.text.contains("generation", ignoreCase = true)
+                    reply.text.contains("generation", ignoreCase = true) ||
+                    reply.text.contains("support nahi", ignoreCase = true)
             )
         }
     }
@@ -50,7 +53,9 @@ class JarvisOrchestratorPolicyTest {
             "Tell me a joke",
             "Battery status kya hai?",
             "Change theme to midnight",
-            "Remember that I like coffee"
+            "Remember that I like coffee",
+            "Jarvis tum kaise ho?",
+            "Explain quantum computing simply"
         )
         allowed.forEach { phrase ->
             val reply = JarvisOrchestrator.Policy.evaluateMediaGeneration(phrase)
