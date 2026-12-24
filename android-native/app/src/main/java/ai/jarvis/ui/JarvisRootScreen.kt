@@ -420,7 +420,7 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Send,
                                         contentDescription = "Send",
-                                        tint = theme.accentPrimary
+                                        tint = theme.accentSecondary
                                     )
                                 }
                             }
@@ -580,7 +580,7 @@ fun JarvisRootScreen(viewModel: JarvisViewModel, settings: JarvisSettings) {
                                     Icon(
                                         Icons.Default.Refresh,
                                         contentDescription = "Refresh Diagnostics",
-                                        tint = theme.accentPrimary
+                                        tint = theme.accentSecondary
                                     )
                                 }
                             }
