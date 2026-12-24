@@ -473,7 +473,7 @@ fun JarvisRootScreen(app: JarvisApp, settings: JarvisSettings) {
                             Text("AMOLED Black", color = theme.textPrimary)
                             Switch(
                                 checked = settings.amoledMode,
-                                onCheckedChange = { scope.launch { app.settingsStore.setAmoledMode(it) } }
+                                onCheckedChange = { scope.launch { app.settingsStore.setAmoled(it) } }
                             )
                         }
                         Row(
