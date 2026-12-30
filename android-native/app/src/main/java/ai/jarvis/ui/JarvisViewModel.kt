@@ -8,6 +8,7 @@ import ai.jarvis.core.database.MemoryEntity
 import ai.jarvis.core.database.MessageEntity
 import ai.jarvis.core.database.TaskEntity
 import ai.jarvis.core.designsystem.JarvisThemes
+import ai.jarvis.core.designsystem.isValidThemeHex
 import ai.jarvis.core.device.DeviceActionResult
 import ai.jarvis.core.device.NativeDeviceReport
 import ai.jarvis.core.preferences.JarvisSettings
