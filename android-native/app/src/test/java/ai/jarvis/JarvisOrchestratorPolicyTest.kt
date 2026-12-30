@@ -17,6 +17,10 @@ class JarvisOrchestratorPolicyTest {
         assertTrue(JarvisOrchestrator.isBlockedMediaRequest("Please create a video reel"))
         assertTrue(JarvisOrchestrator.isBlockedMediaRequest("Ek photo banao mere liye"))
         assertTrue(JarvisOrchestrator.isBlockedMediaRequest("AI tasveer bana do"))
+        assertTrue(JarvisOrchestrator.isBlockedMediaRequest("Ek photo banao mere liye"))
+        assertTrue(JarvisOrchestrator.isBlockedMediaRequest("Ek tasveer bana do"))
+        assertTrue(JarvisOrchestrator.isBlockedMediaRequest("Photo generate karo"))
+        assertTrue(JarvisOrchestrator.isBlockedMediaRequest("make a picture of a mountain"))
     }
 
     @Test
