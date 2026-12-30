@@ -255,7 +255,8 @@ class JarvisOrchestrator(
         )
 
         private val BLOCKED_MEDIA_REGEX = Regex(
-            "(generate|create|make|draw|banao|banado|bana\\s*do).{0,24}(image|photo|picture|pic|video|reel|tasveer|chitra)"
+            "(?:(generate|create|make|draw|banao|banado|bana\\s*do).{0,24}(image|photo|picture|pic|video|reel|tasveer|chitra)|" +
+                "(image|photo|picture|pic|video|reel|tasveer|chitra).{0,24}(generate|create|make|draw|banao|banado|bana\\s*do))"
         )
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
