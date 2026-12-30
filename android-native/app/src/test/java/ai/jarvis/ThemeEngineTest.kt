@@ -38,7 +38,7 @@ class ThemeEngineTest {
     @Test
     fun validatesThemeStudioHexColors() {
         assertTrue(isValidThemeHex("#3B82F6"))
-        assertTrue(isValidThemeHex("AARRGGBB"))
+        assertTrue(isValidThemeHex("803B82F6"))
         assertTrue(isValidThemeHex("#803B82F6"))
         assertTrue(!isValidThemeHex("#12AB"))
         assertTrue(!isValidThemeHex("not-a-colour"))
