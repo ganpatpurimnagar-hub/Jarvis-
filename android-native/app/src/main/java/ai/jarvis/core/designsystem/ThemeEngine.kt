@@ -45,8 +45,8 @@ val LocalJarvisTheme = staticCompositionLocalOf { JarvisThemes.all.first() }
 object JarvisThemes {
     val all: List<JarvisThemeSpec> = listOf(
         JarvisThemeSpec(
-            id = "jarvis-classic", number = 1, name = "JARVIS Classic",
-            tagline = "Deep navy surfaces with crisp cobalt accents.", isDark = true,
+            id = "jarvis-classic", number = 1, name = "JARVIS Ultra Pro Max",
+            tagline = "Clean dark navy interface with cobalt blue and emerald accents.", isDark = true,
             canvas = Color(0xFF070B14), surface = Color(0xFF0E1525), surfaceSubtle = Color(0xFF141E33),
             border = Color(0xFF1F2D4A), textPrimary = Color(0xFFF1F5F9), textSecondary = Color(0xFFB6C4DA),
             textMuted = Color(0xFF7F92B0), accentPrimary = Color(0xFF3B82F6), accentSecondary = Color(0xFF10B981),
@@ -214,46 +214,72 @@ object JarvisThemes {
     }
 }
 
+fun isValidThemeHex(value: String): Boolean =
+    Regex("^#?(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$").matches(value.trim())
+
+fun parseThemeColor(value: String): Color? {
+    val raw = value.trim().removePrefix("#")
+    if (!isValidThemeHex(value)) return null
+    val parsed = raw.toLongOrNull(16) ?: return null
+    val hasAlpha = raw.length == 8
+    val alpha = if (hasAlpha) ((parsed shr 24) and 0xFF).toInt() else 255
+    val red = if (hasAlpha) ((parsed shr 16) and 0xFF).toInt() else ((parsed shr 16) and 0xFF).toInt()
+    val green = ((parsed shr 8) and 0xFF).toInt()
+    val blue = (parsed and 0xFF).toInt()
+    return Color(red / 255f, green / 255f, blue / 255f, alpha / 255f)
+}
+
 @Composable
 fun JarvisTheme(
     spec: JarvisThemeSpec,
     amoledMode: Boolean = false,
     largeText: Boolean = false,
+    buttonColorOverride: Color? = null,
+    buttonTextColorOverride: Color? = null,
+    iconColorOverride: Color? = null,
+    buttonBorderColorOverride: Color? = null,
     content: @Composable () -> Unit
 ) {
     val bg = if (amoledMode && spec.isDark) Color.Black else spec.canvas
     val surf = if (amoledMode && spec.isDark) Color(0xFF09090B) else spec.surface
-    val effective = spec.copy(canvas = bg, surface = surf)
+    val effective = spec.copy(
+        canvas = bg,
+        surface = surf,
+        accentPrimary = buttonColorOverride ?: spec.accentPrimary,
+        onAccent = buttonTextColorOverride ?: spec.onAccent,
+        accentSecondary = iconColorOverride ?: spec.accentSecondary,
+        border = buttonBorderColorOverride ?: spec.border
+    )
 
-    val colors: ColorScheme = if (spec.isDark || amoledMode) {
+    val colors: ColorScheme = if (effective.isDark || amoledMode) {
         darkColorScheme(
-            primary = spec.accentPrimary,
-            onPrimary = spec.onAccent,
-            secondary = spec.accentSecondary,
+            primary = effective.accentPrimary,
+            onPrimary = effective.onAccent,
+            secondary = effective.accentSecondary,
             background = bg,
             surface = surf,
-            surfaceVariant = spec.surfaceSubtle,
-            onBackground = spec.textPrimary,
-            onSurface = spec.textPrimary,
-            onSurfaceVariant = spec.textSecondary,
-            outline = spec.border
+            surfaceVariant = effective.surfaceSubtle,
+            onBackground = effective.textPrimary,
+            onSurface = effective.textPrimary,
+            onSurfaceVariant = effective.textSecondary,
+            outline = effective.border
         )
     } else {
         lightColorScheme(
-            primary = spec.accentPrimary,
-            onPrimary = spec.onAccent,
-            secondary = spec.accentSecondary,
+            primary = effective.accentPrimary,
+            onPrimary = effective.onAccent,
+            secondary = effective.accentSecondary,
             background = bg,
             surface = surf,
-            surfaceVariant = spec.surfaceSubtle,
-            onBackground = spec.textPrimary,
-            onSurface = spec.textPrimary,
-            onSurfaceVariant = spec.textSecondary,
-            outline = spec.border
+            surfaceVariant = effective.surfaceSubtle,
+            onBackground = effective.textPrimary,
+            onSurface = effective.textPrimary,
+            onSurfaceVariant = effective.textSecondary,
+            outline = effective.border
         )
     }
 
-    val family = if (spec.useMonospace) FontFamily.Monospace else FontFamily.SansSerif
+    val family = if (effective.useMonospace) FontFamily.Monospace else FontFamily.SansSerif
     val scale = if (largeText) 1.15f else 1f
     val typography = Typography(
         headlineSmall = TextStyle(fontFamily = family, fontWeight = FontWeight.Bold, fontSize = (22 * scale).sp),
@@ -268,9 +294,9 @@ fun JarvisTheme(
             colorScheme = colors,
             typography = typography,
             shapes = Shapes(
-                small = RoundedCornerShape((spec.cornerRadiusDp - 2).coerceAtLeast(2).dp),
-                medium = RoundedCornerShape(spec.cornerRadiusDp.dp),
-                large = RoundedCornerShape((spec.cornerRadiusDp + 4).dp)
+                small = RoundedCornerShape((effective.cornerRadiusDp - 2).coerceAtLeast(2).dp),
+                medium = RoundedCornerShape(effective.cornerRadiusDp.dp),
+                large = RoundedCornerShape((effective.cornerRadiusDp + 4).dp)
             ),
             content = content
         )

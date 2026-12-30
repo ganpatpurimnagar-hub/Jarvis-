@@ -1,6 +1,7 @@
 package ai.jarvis.core.preferences
 
 import android.content.Context
+import ai.jarvis.core.designsystem.isValidThemeHex
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -90,6 +91,8 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setCustomAccent(hex: String) {
-        context.jarvisDataStore.edit { it[Keys.CUSTOM_ACCENT] = hex }
+        if (!ai.jarvis.core.designsystem.isValidThemeHex(hex)) return
+        val normalized = hex.trim().let { if (it.startsWith("#")) it else "#$it" }
+        context.jarvisDataStore.edit { it[Keys.CUSTOM_ACCENT] = normalized }
     }
 }

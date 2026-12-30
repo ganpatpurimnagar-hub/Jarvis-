@@ -8,6 +8,7 @@ import ai.jarvis.core.database.MemoryEntity
 import ai.jarvis.core.database.MessageEntity
 import ai.jarvis.core.database.TaskEntity
 import ai.jarvis.core.designsystem.JarvisThemes
+import ai.jarvis.core.designsystem.isValidThemeHex
 import ai.jarvis.core.device.DeviceActionResult
 import ai.jarvis.core.device.NativeDeviceReport
 import ai.jarvis.core.preferences.JarvisSettings
@@ -327,6 +328,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setTheme(themeId: String) {
         viewModelScope.launch { app.settingsStore.setTheme(themeId) }
+    }
+
+    fun setCustomAccent(hex: String): Boolean {
+        if (!ai.jarvis.core.designsystem.isValidThemeHex(hex)) return false
+        val normalized = hex.trim().let { if (it.startsWith("#")) it else "#$it" }
+        viewModelScope.launch { app.settingsStore.setCustomAccent(normalized) }
+        return true
     }
 
     fun setAmoled(enabled: Boolean) {

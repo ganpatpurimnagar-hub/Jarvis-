@@ -78,7 +78,7 @@ class KeyVault(private val context: Context) {
     fun maskedKeyHint(): String {
         val key = getGeminiApiKey()
         if (key.length < 8) return if (key.isNotBlank()) "****" else "Not set"
-        return "${key.take(4)}…${key.takeLast(4)}"
+        return "••••••••${key.takeLast(4)}"
     }
 
     fun saveGithubPat(token: String): Boolean {
@@ -103,7 +103,7 @@ class KeyVault(private val context: Context) {
     fun maskedGithubPatHint(): String {
         val token = getGithubPat()
         if (token.length < 10) return if (token.isNotBlank()) "****" else "Not set"
-        return "${token.take(4)}…${token.takeLast(4)}"
+        return "••••••••${token.takeLast(4)}"
     }
 
     companion object {
