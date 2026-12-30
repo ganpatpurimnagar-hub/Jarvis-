@@ -254,8 +254,12 @@ class JarvisOrchestrator(
             "gemini-2.0-flash"
         )
 
-        private val BLOCKED_MEDIA_REGEX = Regex(
-            "(generate|create|make|draw|banao|banado|bana\\s*do).{0,24}(image|photo|picture|pic|video|reel|tasveer|chitra)"
+        // Match action-first English and noun-first Hindi/Hinglish requests.
+        private val BLOCKED_MEDIA_ACTION_FIRST = Regex(
+            """\b(generate|create|make|draw|banao|banado|bana\s*do)\b.{0,40}\b(image|photo|picture|pic|video|reel|tasveer|chitra)\b"""
+        )
+        private val BLOCKED_MEDIA_NOUN_FIRST = Regex(
+            """\b(image|photo|picture|pic|video|reel|tasveer|chitra)\b.{0,40}\b(generate|create|make|draw|banao|banado|bana\s*do)\b"""
         )
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
@@ -267,7 +271,8 @@ class JarvisOrchestrator(
 
         fun isBlockedMediaRequest(message: String): Boolean {
             val lower = message.trim().lowercase()
-            return BLOCKED_MEDIA_REGEX.containsMatchIn(lower)
+            return BLOCKED_MEDIA_ACTION_FIRST.containsMatchIn(lower) ||
+                BLOCKED_MEDIA_NOUN_FIRST.containsMatchIn(lower)
         }
 
         fun shouldRetryStatus(code: Int): Boolean =
