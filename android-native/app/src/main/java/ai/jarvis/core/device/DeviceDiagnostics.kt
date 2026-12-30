@@ -51,6 +51,14 @@ sealed interface DeviceActionResult {
 
 class DeviceDiagnostics(private val context: Context) {
 
+    companion object {
+        internal fun hasValidatedInternet(
+            hasInternetCapability: Boolean,
+            isValidatedCapability: Boolean
+        ): Boolean = hasInternetCapability && isValidatedCapability
+    }
+
+
     suspend fun readReportAsync(): NativeDeviceReport = withContext(Dispatchers.IO) {
         readReport()
     }
@@ -95,7 +103,10 @@ class DeviceDiagnostics(private val context: Context) {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val activeNet = cm.activeNetwork ?: return "Offline" to false
             val caps = cm.getNetworkCapabilities(activeNet) ?: return "Offline" to false
-            val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val hasInternet = hasValidatedInternet(
+                hasInternetCapability = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                isValidatedCapability = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            )
             val label = when {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
@@ -103,7 +114,7 @@ class DeviceDiagnostics(private val context: Context) {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
                 else -> "Connected"
             }
-            label to hasInternet
+            (if (hasInternet) label else "$label (No internet)") to hasInternet
         }.getOrDefault("Unavailable" to false)
     }
 
