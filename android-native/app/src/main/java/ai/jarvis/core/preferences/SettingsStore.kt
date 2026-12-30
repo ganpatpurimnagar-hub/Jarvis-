@@ -1,6 +1,7 @@
 package ai.jarvis.core.preferences
 
 import android.content.Context
+import ai.jarvis.core.designsystem.isValidThemeHex
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
