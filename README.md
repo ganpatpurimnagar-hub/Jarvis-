@@ -48,13 +48,23 @@ against the App's installation permissions. JARVIS does not merge pull requests 
 `main`/the repository default branch.
 
 ### Project workspaces
-The **Projects** tab creates a local workspace record and an approved feature branch in an already
-authorized repository. Each workspace keeps its own project type, branch, task list, and branch
-build history; tasks can be routed to one of the existing 25 agents through JARVIS chat. External
-provider collaboration is offered only for connected adapters with prompt permission enabled.
-Workspace metadata and tasks are stored in browser local storage. The current connector does not
-create GitHub repositories or scaffold source trees; use **Edit source in GitHub** to work on the
-workspace branch, and configure a repository workflow to run project-specific builds and tests.
+The **Projects** tab creates local workspace metadata and a confirmed development branch in an
+authorized repository. It can also request creation of a public or private repository under the
+authenticated GitHub account, then verifies the repository through GitHub before proceeding.
+Repository creation depends on the connected GitHub App/user authorization; if GitHub denies it,
+configure the App's account authorization as needed. The App must be installed on a new repository
+before JARVIS can create its branch and source files.
+
+Technology stacks generate Kotlin/Compose Android, React/Vite, Next.js, static web, Express API,
+React PWA, or Godot starter files. The scaffold endpoint checks all target paths before writing,
+never replaces differing existing files, and is safe to retry when generated files already match.
+Changes are committed on the project's feature branch; the repository default branch is not
+modified. Workspaces retain project type, stack, description, branch, tasks, and build history in
+browser local storage. Requirement analysis, architecture review, test planning, and failure fixing
+are assigned to the existing 25 agents through JARVIS chat; connected external providers are
+available for comparison/review only after explicit prompt permission. Branch builds, run status,
+job logs, and artifacts are actual GitHub Actions data; a project-specific build runs only if the
+repository has a workflow configured for that branch.
 
 #### GitHub OAuth verification
 Live verification requires real `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_URL`, and

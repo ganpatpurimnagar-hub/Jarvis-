@@ -18,6 +18,7 @@ import {
   sessionExpiry,
   SessionStore,
 } from './sessionStore.ts';
+import { generateProjectScaffold, ProjectStack } from '../shared/projectScaffolds.ts';
 
 const GITHUB_API = 'https://api.github.com';
 const GITHUB_OAUTH = 'https://github.com/login/oauth';
@@ -638,6 +639,231 @@ export function createGitHubRouter(options: GitHubRouterOptions): Router {
       });
     } catch (error) {
       respondWithGitHubError(res, error);
+    }
+  });
+
+  router.post('/repositories/create', async (req, res) => {
+    const session = await activeSession(req, res, config, sessions, fetcher);
+    if (!session) return;
+    if (!checkCsrf(req, session)) {
+      res.status(403).json({ error: 'CSRF validation failed.' });
+      return;
+    }
+    if (req.body?.approved !== true) {
+      res.status(403).json({ error: 'Explicit approval is required before creating a repository.' });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const isPrivate = req.body?.private;
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(name) || name === '.' || name === '..') {
+      res.status(400).json({ error: 'Repository name must use 1–100 letters, numbers, dots, underscores, or hyphens.' });
+      return;
+    }
+    if (typeof isPrivate !== 'boolean' || description.length > 350) {
+      res.status(400).json({ error: 'Choose public/private visibility and a description up to 350 characters.' });
+      return;
+    }
+    const fullName = `${session.login}/${name}`;
+    try {
+      try {
+        await githubRequest<{ id: number }>(
+          session,
+          `/repos/${encodeURIComponent(session.login)}/${encodeURIComponent(name)}`,
+          {},
+          fetcher
+        );
+        res.status(409).json({ error: `Repository ${fullName} already exists. Choose a different name; existing repositories are never overwritten.` });
+        return;
+      } catch (error) {
+        if (!(error instanceof GitHubApiError) || error.status !== 404) throw error;
+      }
+
+      const created = await githubRequest<{
+        id: number;
+        full_name: string;
+        default_branch: string;
+        html_url: string;
+        private: boolean;
+      }>(session, '/user/repos', {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          description,
+          private: isPrivate,
+          auto_init: true,
+        }),
+      }, fetcher);
+      const verified = await githubRequest<{
+        id: number;
+        full_name: string;
+        default_branch: string;
+        html_url: string;
+        private: boolean;
+      }>(
+        session,
+        `/repos/${encodeURIComponent(session.login)}/${encodeURIComponent(name)}`,
+        {},
+        fetcher
+      );
+      if (verified.id !== created.id || verified.full_name.toLowerCase() !== fullName.toLowerCase()) {
+        res.status(502).json({ error: 'GitHub repository creation could not be verified against the connected account.' });
+        return;
+      }
+
+      const available = await availableRepositories(session, fetcher);
+      const installedRepository = available.find(
+        (repository) => repository.fullName.toLowerCase() === fullName.toLowerCase()
+      );
+      if (installedRepository) {
+        session.repositories = [
+          ...session.repositories.filter((repository) => repository.id !== installedRepository.id),
+          installedRepository,
+        ];
+        sessions.update(session);
+      }
+      res.status(201).json({
+        repository: {
+          id: verified.id,
+          fullName: verified.full_name,
+          defaultBranch: verified.default_branch,
+          url: verified.html_url,
+          private: verified.private,
+        },
+        verified: true,
+        appAccess: Boolean(installedRepository),
+        permissions: installedRepository?.installationPermissions ?? {},
+        installationRequired: !installedRepository,
+      });
+    } catch (error) {
+      if (error instanceof GitHubApiError && error.status === 403) {
+        res.status(403).json({
+          error: 'GitHub denied repository creation. Check this account repository-creation access and the connected GitHub App authorization.',
+        });
+        return;
+      }
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.post('/projects/scaffold', async (req, res) => {
+    const session = await activeSession(req, res, config, sessions, fetcher);
+    if (!session) return;
+    if (!checkCsrf(req, session)) {
+      res.status(403).json({ error: 'CSRF validation failed.' });
+      return;
+    }
+    if (req.body?.approved !== true) {
+      res.status(403).json({ error: 'Explicit approval is required before scaffolding repository files.' });
+      return;
+    }
+    const repository = selectedRepository(session, req.body?.repositoryId);
+    const branch = safeBranchName(req.body?.branch);
+    if (!repository || !branch) {
+      res.status(400).json({ error: 'Choose a selected authorized repository and valid development branch.' });
+      return;
+    }
+    if (branch === 'main' || branch === repository.defaultBranch) {
+      res.status(403).json({ error: 'Project scaffolds cannot be written to main or the repository default branch.' });
+      return;
+    }
+    if (repository.installationPermissions.contents !== 'write') {
+      res.status(403).json({ error: 'The installed GitHub App needs Contents: write permission to add project files.' });
+      return;
+    }
+    if (
+      typeof req.body?.name !== 'string' ||
+      typeof req.body?.description !== 'string' ||
+      typeof req.body?.stack !== 'string'
+    ) {
+      res.status(400).json({ error: 'Provide a project name, description, and supported technology stack.' });
+      return;
+    }
+    let files;
+    try {
+      files = generateProjectScaffold({
+        name: req.body?.name,
+        description: req.body?.description,
+        stack: req.body?.stack as ProjectStack,
+      });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to generate this project scaffold.',
+      });
+      return;
+    }
+
+    const commits: Array<{ path: string; sha: string; url: string; unchanged?: boolean }> = [];
+    try {
+      await githubRequest(
+        session,
+        repoApiPath(
+          repository,
+          `/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`
+        ),
+        {},
+        fetcher
+      );
+      const filesToWrite: typeof files = [];
+      for (const file of files) {
+        try {
+          const current = await githubRequest<{
+            sha: string;
+            content?: string;
+            encoding?: string;
+          }>(
+            session,
+            `${repoApiPath(repository, `/contents/${file.path.split('/').map(encodeURIComponent).join('/')}`)}?ref=${encodeURIComponent(branch)}`,
+            {},
+            fetcher
+          );
+          if (
+            current.encoding !== 'base64' ||
+            typeof current.content !== 'string' ||
+            Buffer.from(current.content.replace(/\n/g, ''), 'base64').toString('utf8') !== file.content
+          ) {
+            res.status(409).json({
+              error: `Scaffold stopped: ${file.path} already exists with different contents. No scaffold files were changed.`,
+              completed: false,
+              committedFiles: [],
+            });
+            return;
+          }
+          commits.push({ path: file.path, sha: current.sha, url: '', unchanged: true });
+        } catch (error) {
+          if (!(error instanceof GitHubApiError) || error.status !== 404) throw error;
+          filesToWrite.push(file);
+        }
+      }
+      for (const file of filesToWrite) {
+        const result = await githubRequest<{
+          commit: { sha: string; html_url: string };
+        }>(
+          session,
+          repoApiPath(repository, `/contents/${file.path.split('/').map(encodeURIComponent).join('/')}`),
+          {
+            method: 'PUT',
+            body: JSON.stringify({
+              message: `Scaffold ${req.body.name}: add ${file.path}`,
+              content: Buffer.from(file.content, 'utf8').toString('base64'),
+              branch,
+            }),
+          },
+          fetcher
+        );
+        commits.push({ path: file.path, sha: result.commit.sha, url: result.commit.html_url });
+      }
+      res.status(filesToWrite.length > 0 ? 201 : 200).json({ branch, files: commits, completed: true });
+    } catch (error) {
+      const message = error instanceof GitHubApiError
+        ? error.message
+        : 'Unable to finish committing the project scaffold.';
+      res.status(error instanceof GitHubApiError ? error.status : 502).json({
+        error: message,
+        completed: false,
+        committedFiles: commits.map(({ path }) => path),
+        note: 'GitHub creates one commit per scaffold file; inspect the branch before retrying to avoid duplicate-path conflicts.',
+      });
     }
   });
 

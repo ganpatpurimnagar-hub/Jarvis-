@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createGitHubRouter } from './githubRoutes.ts';
 import { SessionStore } from './sessionStore.ts';
+import { generateProjectScaffold } from '../shared/projectScaffolds.ts';
 
 const SESSION_KEY = 'test-session-encryption-key-with-at-least-32-bytes';
 const APP_URL = 'https://jarvis.test';
@@ -17,6 +18,58 @@ function response(data: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
   });
 }
+
+test('project scaffolds contain valid starter files for every supported stack', () => {
+  const stacks = {
+    'android-compose': [
+      'settings.gradle.kts',
+      'build.gradle.kts',
+      'gradle.properties',
+      'app/build.gradle.kts',
+      'app/src/main/AndroidManifest.xml',
+      'app/src/main/java/ai/jarvis/sampleapp/MainActivity.kt',
+    ],
+    'react-vite': ['package.json', 'index.html', 'vite.config.js', 'src/main.jsx', 'src/App.jsx', 'src/style.css'],
+    nextjs: ['package.json', 'app/layout.jsx', 'app/page.jsx'],
+    'vanilla-web': ['index.html', 'src/main.js', 'src/style.css'],
+    'node-api': ['package.json', 'src/app.js', 'src/server.js', 'test/health.test.js', '.env.example'],
+    'react-pwa': [
+      'package.json',
+      'index.html',
+      'vite.config.js',
+      'src/main.jsx',
+      'src/App.jsx',
+      'src/style.css',
+      'public/manifest.webmanifest',
+      'public/sw.js',
+    ],
+    godot: ['project.godot', 'scenes/main.tscn', 'scripts/main.gd'],
+  } as const;
+  for (const [stack, paths] of Object.entries(stacks)) {
+    const files = generateProjectScaffold({
+      name: 'Sample App',
+      description: 'A generated project starter.',
+      stack: stack as keyof typeof stacks,
+    });
+    assert.deepEqual(files.map((file) => file.path), paths);
+    assert.ok(files.every((file) => file.content.length > 0));
+    assert.ok(files.every((file) => !file.path.startsWith('/') && !file.path.includes('..')));
+    if (stack === 'node-api') {
+      assert.match(files.find((file) => file.path === 'test/health.test.js')!.content, /fetch\(`http:\/\/127\.0\.0\.1/);
+    }
+  }
+  const kotlinMain = generateProjectScaffold({
+    name: 'Safe App',
+    description: 'First line\n");\n    maliciousCall() // $unsafe',
+    stack: 'android-compose',
+  }).find((file) => file.path.endsWith('/MainActivity.kt'))!;
+  assert.match(kotlinMain.content, /Text\("First line \); maliciousCall\(\) \/\/ unsafe"\)/);
+  assert.equal(kotlinMain.content.split('\n').filter((line) => line.includes('maliciousCall')).length, 1);
+  assert.throws(
+    () => generateProjectScaffold({ name: '../unsafe', description: '', stack: 'react-vite' }),
+    /Project name/
+  );
+});
 
 test('session persistence, expiry, and encryption-key requirement', () => {
   const now = 1_800_000_000_000;
@@ -86,6 +139,17 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
   let actionsPermission: 'read' | undefined;
   let denyActionsWorkflowRead = false;
   let returnLargeActionLog = false;
+  let denyRepositoryCreation = false;
+  let createdRepository: {
+    id: number;
+    full_name: string;
+    default_branch: string;
+    html_url: string;
+    private: boolean;
+  } | null = null;
+  let includeCreatedRepositoryInInstallation = false;
+  let scaffoldCommitNumber = 0;
+  const scaffoldContents = new Map<string, string>();
   const githubCalls: Array<{ method: string; path: string; body?: string }> = [];
   const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
@@ -114,7 +178,33 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
       ]);
     }
     if (url.pathname === '/user/installations/77/repositories') {
-      return response([{ id: 9, full_name: 'acme/demo', default_branch: 'main' }]);
+      return response([
+        { id: 9, full_name: 'acme/demo', default_branch: 'main' },
+        ...(createdRepository && includeCreatedRepositoryInInstallation
+          ? [{ id: createdRepository.id, full_name: createdRepository.full_name, default_branch: createdRepository.default_branch }]
+          : []),
+      ]);
+    }
+    if (url.pathname === '/user/repos' && method === 'POST') {
+      if (denyRepositoryCreation) {
+        return response({ message: 'resource not accessible by integration' }, 403);
+      }
+      const body = JSON.parse(requestBody ?? '{}') as { name?: string; description?: string; private?: boolean; auto_init?: boolean };
+      createdRepository = {
+        id: 10,
+        full_name: `jarvis-user/${body.name}`,
+        default_branch: 'main',
+        html_url: `https://github.test/jarvis-user/${body.name}`,
+        private: body.private ?? true,
+      };
+      scaffoldContents.set('README.md', `# ${body.name}\n`);
+      assert.equal(body.auto_init, true);
+      return response(createdRepository, 201);
+    }
+    if (url.pathname === '/repos/jarvis-user/new-project' && method === 'GET') {
+      return createdRepository
+        ? response(createdRepository)
+        : response({ message: 'not found' }, 404);
     }
     if (url.pathname === '/search/code') {
       return response({ total_count: 1, items: [{ name: 'README.md', path: 'README.md', sha: 'a'.repeat(40) }] });
@@ -242,17 +332,66 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
         content: Buffer.from('Hello JARVIS').toString('base64'),
       });
     }
-    if (url.pathname === '/repos/acme/demo/git/ref/heads/main' && method === 'GET') {
+    if (
+      url.pathname.endsWith('/git/ref/heads/main') &&
+      method === 'GET'
+    ) {
       return response({ object: { sha: 'b'.repeat(40) } });
     }
-    if (url.pathname === '/repos/acme/demo/git/refs' && method === 'POST') {
+    if (url.pathname.endsWith('/git/refs') && method === 'POST') {
       return response({ ref: 'refs/heads/feature/demo' }, 201);
+    }
+    if (
+      url.pathname.startsWith('/repos/jarvis-user/new-project/git/ref/heads/') &&
+      method === 'GET'
+    ) {
+      return response({ object: { sha: 'b'.repeat(40) } });
     }
     if (url.pathname === '/repos/acme/demo/contents/new.txt' && method === 'PUT') {
       return response({ commit: { sha: 'c'.repeat(40), html_url: 'https://github.test/commit/c' } }, 201);
     }
     if (url.pathname === '/repos/acme/demo/contents/README.md' && method === 'PUT') {
       return response({ commit: { sha: 'd'.repeat(40), html_url: 'https://github.test/commit/d' } }, 200);
+    }
+    if (url.pathname.startsWith('/repos/acme/demo/contents/') && method === 'PUT') {
+      scaffoldCommitNumber += 1;
+      const scaffoldPath = url.pathname.slice('/repos/acme/demo/contents/'.length);
+      return response({
+        commit: {
+          sha: String(scaffoldCommitNumber).padStart(40, 'e'),
+          html_url: `https://github.test/commit/${scaffoldPath}`,
+        },
+      }, 201);
+    }
+    if (url.pathname.startsWith('/repos/jarvis-user/new-project/contents/') && method === 'GET') {
+      const filePath = decodeURIComponent(
+        url.pathname.slice('/repos/jarvis-user/new-project/contents/'.length)
+      );
+      const content = scaffoldContents.get(filePath);
+      return content === undefined
+        ? response({ message: 'not found' }, 404)
+        : response({
+            sha: String(scaffoldCommitNumber).padStart(40, 'e'),
+            encoding: 'base64',
+            content: Buffer.from(content).toString('base64'),
+          });
+    }
+    if (url.pathname.startsWith('/repos/jarvis-user/new-project/contents/') && method === 'PUT') {
+      scaffoldCommitNumber += 1;
+      const scaffoldPath = decodeURIComponent(
+        url.pathname.slice('/repos/jarvis-user/new-project/contents/'.length)
+      );
+      const body = JSON.parse(requestBody ?? '{}') as { content?: string };
+      scaffoldContents.set(
+        scaffoldPath,
+        Buffer.from(body.content ?? '', 'base64').toString('utf8')
+      );
+      return response({
+        commit: {
+          sha: String(scaffoldCommitNumber).padStart(40, 'e'),
+          html_url: `https://github.test/commit/${scaffoldPath}`,
+        },
+      }, 201);
     }
     if (url.pathname === '/repos/acme/demo/pulls' && method === 'POST') {
       return response({ number: 12, html_url: 'https://github.test/pull/12' }, 201);
@@ -431,6 +570,235 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
       body: JSON.stringify({ repositoryIds: [9] }),
     });
     assert.equal(refreshActionsPermission.status, 200);
+
+    const repositoryCreationDenied = await fetch(`${base}/api/github/repositories/create`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({ name: 'new-project', description: 'Project', private: false }),
+    });
+    assert.equal(repositoryCreationDenied.status, 403);
+    assert.equal(createdRepository, null);
+    denyRepositoryCreation = true;
+    const repositoryCreationForbidden = await fetch(`${base}/api/github/repositories/create`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        name: 'new-project',
+        description: 'Project',
+        private: false,
+        approved: true,
+      }),
+    });
+    assert.equal(repositoryCreationForbidden.status, 403);
+    assert.match(
+      (await repositoryCreationForbidden.json() as { error: string }).error,
+      /account repository-creation access/
+    );
+    assert.equal(createdRepository, null);
+    denyRepositoryCreation = false;
+
+    const repositoryCreatedResponse = await fetch(`${base}/api/github/repositories/create`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        name: 'new-project',
+        description: 'A new test project.',
+        private: false,
+        approved: true,
+      }),
+    });
+    assert.equal(repositoryCreatedResponse.status, 201);
+    const repositoryCreated = (await repositoryCreatedResponse.json()) as {
+      verified: boolean;
+      appAccess: boolean;
+      installationRequired: boolean;
+      repository: { fullName: string; private: boolean };
+    };
+    assert.equal(repositoryCreated.verified, true);
+    assert.equal(repositoryCreated.appAccess, false);
+    assert.equal(repositoryCreated.installationRequired, true);
+    assert.equal(repositoryCreated.repository.fullName, 'jarvis-user/new-project');
+    assert.equal(repositoryCreated.repository.private, false);
+    assert.ok(
+      githubCalls.some((call) =>
+        call.method === 'POST' &&
+        call.path === '/user/repos' &&
+        JSON.parse(call.body ?? '{}').private === false
+      )
+    );
+
+    includeCreatedRepositoryInInstallation = true;
+    const installedRepositoriesResponse = await fetch(
+      `${base}/api/github/available-repositories`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    const installedRepositories = (await installedRepositoriesResponse.json()) as {
+      repositories: Array<{ id: number; fullName: string }>;
+    };
+    assert.ok(installedRepositories.repositories.some((repo) => repo.id === 10));
+    const selectNewRepository = await fetch(`${base}/api/github/repositories/selection`, {
+      method: 'PUT',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({ repositoryIds: [9, 10] }),
+    });
+    assert.equal(selectNewRepository.status, 200);
+    assert.equal(
+      ((await selectNewRepository.json()) as { repositories: Array<{ id: number }> }).repositories.length,
+      2
+    );
+
+    const duplicateRepository = await fetch(`${base}/api/github/repositories/create`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        name: 'new-project',
+        description: 'Do not replace.',
+        private: true,
+        approved: true,
+      }),
+    });
+    assert.equal(duplicateRepository.status, 409);
+
+    const projectBranch = await fetch(`${base}/api/github/branches`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({ repositoryId: 10, name: 'feature/project-new-project', approved: true }),
+    });
+    assert.equal(projectBranch.status, 201);
+
+    const mainBranchScaffoldDenied = await fetch(`${base}/api/github/projects/scaffold`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        repositoryId: 10,
+        branch: 'main',
+        name: 'Test Project',
+        description: 'Generated test web app.',
+        stack: 'react-vite',
+        approved: true,
+      }),
+    });
+    assert.equal(mainBranchScaffoldDenied.status, 403);
+    assert.equal(scaffoldCommitNumber, 0);
+
+    const scaffoldDenied = await fetch(`${base}/api/github/projects/scaffold`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        repositoryId: 10,
+        branch: 'feature/project-new-project',
+        name: 'Test Project',
+        description: 'Generated test web app.',
+        stack: 'react-vite',
+      }),
+    });
+    assert.equal(scaffoldDenied.status, 403);
+    assert.equal(scaffoldCommitNumber, 0);
+
+    const scaffold = await fetch(`${base}/api/github/projects/scaffold`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        repositoryId: 10,
+        branch: 'feature/project-new-project',
+        name: 'Test Project',
+        description: 'Generated test web app.',
+        stack: 'react-vite',
+        approved: true,
+      }),
+    });
+    assert.equal(scaffold.status, 201);
+    const scaffoldResult = (await scaffold.json()) as {
+      completed: boolean;
+      branch: string;
+      files: Array<{ path: string; sha: string; url: string }>;
+    };
+    assert.equal(scaffoldResult.completed, true);
+    assert.equal(scaffoldResult.branch, 'feature/project-new-project');
+    assert.ok(scaffoldResult.files.some((file) => file.path === 'src/App.jsx'));
+    assert.equal(scaffoldResult.files.length, 6);
+    assert.equal(scaffoldCommitNumber, 6);
+    assert.equal(scaffoldContents.get('README.md'), '# new-project\n');
+
+    const scaffoldRetry = await fetch(`${base}/api/github/projects/scaffold`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        repositoryId: 10,
+        branch: 'feature/project-new-project',
+        name: 'Test Project',
+        description: 'Generated test web app.',
+        stack: 'react-vite',
+        approved: true,
+      }),
+    });
+    assert.equal(scaffoldRetry.status, 200);
+    assert.equal(scaffoldCommitNumber, 6);
+    assert.ok(
+      ((await scaffoldRetry.json()) as { files: Array<{ unchanged?: boolean }> })
+        .files.every((file) => file.unchanged)
+    );
+
+    scaffoldContents.set('src/App.jsx', 'A different existing app source file.');
+    const scaffoldConflict = await fetch(`${base}/api/github/projects/scaffold`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({
+        repositoryId: 10,
+        branch: 'feature/project-new-project',
+        name: 'Test Project',
+        description: 'Generated test web app.',
+        stack: 'react-vite',
+        approved: true,
+      }),
+    });
+    assert.equal(scaffoldConflict.status, 409);
+    assert.match((await scaffoldConflict.json() as { error: string }).error, /already exists with different contents/);
+    assert.equal(scaffoldCommitNumber, 6);
 
     const workflows = await fetch(
       `${base}/api/github/actions/workflows?repositoryId=9`,

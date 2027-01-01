@@ -15,6 +15,15 @@ type ProjectKind =
   | 'admin'
   | 'game';
 
+type ProjectStack =
+  | 'android-compose'
+  | 'react-vite'
+  | 'nextjs'
+  | 'vanilla-web'
+  | 'node-api'
+  | 'react-pwa'
+  | 'godot';
+
 type TaskState = 'pending' | 'in_progress' | 'done';
 
 interface ProjectTask {
@@ -28,12 +37,15 @@ interface ProjectTask {
 interface ProjectWorkspace {
   id: string;
   name: string;
+  description: string;
   kind: ProjectKind;
+  stack: ProjectStack;
   repositoryId: number;
   repository: string;
   defaultBranch: string;
   branch: string;
   createdAt: string;
+  scaffolded: boolean;
   tasks: ProjectTask[];
 }
 
@@ -46,6 +58,7 @@ interface Repository {
 interface GitHubStatus {
   connected: boolean;
   csrfToken?: string;
+  user?: { login: string };
   repositories?: Repository[];
 }
 
@@ -99,6 +112,43 @@ const PROJECT_KINDS: Array<{ id: ProjectKind; label: string }> = [
   { id: 'game', label: 'Godot game project' },
 ];
 
+const STACKS_BY_KIND: Record<ProjectKind, Array<{ id: ProjectStack; label: string }>> = {
+  android: [{ id: 'android-compose', label: 'Kotlin · Jetpack Compose' }],
+  'kotlin-compose': [{ id: 'android-compose', label: 'Kotlin · Jetpack Compose' }],
+  react: [
+    { id: 'react-vite', label: 'React · Vite' },
+    { id: 'nextjs', label: 'Next.js · App Router' },
+  ],
+  nextjs: [{ id: 'nextjs', label: 'Next.js · App Router' }],
+  web: [
+    { id: 'vanilla-web', label: 'HTML · CSS · JavaScript' },
+    { id: 'react-vite', label: 'React · Vite' },
+    { id: 'nextjs', label: 'Next.js · App Router' },
+  ],
+  backend: [{ id: 'node-api', label: 'Node.js · Express API' }],
+  pwa: [{ id: 'react-pwa', label: 'React · Vite · Web App Manifest' }],
+  ai: [
+    { id: 'react-vite', label: 'React · Vite' },
+    { id: 'nextjs', label: 'Next.js · App Router' },
+    { id: 'node-api', label: 'Node.js · Express API' },
+  ],
+  admin: [
+    { id: 'react-vite', label: 'React · Vite' },
+    { id: 'nextjs', label: 'Next.js · App Router' },
+  ],
+  game: [{ id: 'godot', label: 'Godot 4 · GDScript' }],
+};
+
+const SCAFFOLD_FILE_COUNTS: Record<ProjectStack, number> = {
+  'android-compose': 6,
+  'react-vite': 6,
+  nextjs: 3,
+  'vanilla-web': 3,
+  'node-api': 5,
+  'react-pwa': 8,
+  godot: 3,
+};
+
 const cardClass =
   'rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] p-4 sm:p-5';
 const inputClass =
@@ -107,6 +157,34 @@ const buttonClass =
   'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[var(--accent-blue)] px-3 py-2 text-sm font-semibold text-[var(--accent-on-primary)] hover:bg-[var(--accent-blue-hover)] disabled:cursor-not-allowed disabled:opacity-50';
 const secondaryButtonClass =
   'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-50';
+
+function loadProjects(): ProjectWorkspace[] {
+  const savedProjects = loadJson<Partial<ProjectWorkspace>[]>('projects', []);
+  return savedProjects.map((project) => {
+    const kind = PROJECT_KINDS.some((item) => item.id === project.kind)
+      ? project.kind!
+      : 'react';
+    const availableStacks = STACKS_BY_KIND[kind];
+    const stack = availableStacks.some((item) => item.id === project.stack)
+      ? project.stack!
+      : availableStacks[0].id;
+
+    return {
+      id: project.id ?? crypto.randomUUID(),
+      name: project.name ?? 'Untitled project',
+      description: project.description ?? '',
+      kind,
+      stack,
+      repositoryId: project.repositoryId ?? 0,
+      repository: project.repository ?? '',
+      defaultBranch: project.defaultBranch ?? 'main',
+      branch: project.branch ?? project.defaultBranch ?? 'main',
+      createdAt: project.createdAt ?? new Date().toISOString(),
+      scaffolded: project.scaffolded ?? false,
+      tasks: Array.isArray(project.tasks) ? project.tasks : [],
+    };
+  });
+}
 
 async function requestJson<T>(
   path: string,
@@ -133,24 +211,31 @@ export function ProjectsView({
   onSendTaskToChat: (prompt: string, agentId: string) => void;
   onOpenProject: (project: Pick<ProjectWorkspace, 'id' | 'repositoryId' | 'branch'>) => void;
 }) {
-  const [projects, setProjects] = useState<ProjectWorkspace[]>(() =>
-    loadJson<ProjectWorkspace[]>('projects', [])
-  );
+  const [projects, setProjects] = useState<ProjectWorkspace[]>(loadProjects);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [githubConnected, setGithubConnected] = useState(false);
+  const [githubLogin, setGithubLogin] = useState('');
   const [csrfToken, setCsrfToken] = useState('');
   const [providers, setProviders] = useState<ConnectedProvider[]>([]);
   const [projectName, setProjectName] = useState('');
+  const [projectDescription, setProjectDescription] = useState('');
   const [projectKind, setProjectKind] = useState<ProjectKind>('react');
+  const [projectStack, setProjectStack] = useState<ProjectStack>('react-vite');
+  const [repositoryMode, setRepositoryMode] = useState<'existing' | 'new'>('existing');
   const [repositoryId, setRepositoryId] = useState('');
+  const [newRepositoryName, setNewRepositoryName] = useState('');
+  const [newRepositoryPrivate, setNewRepositoryPrivate] = useState(true);
   const [taskDrafts, setTaskDrafts] = useState<Record<string, string>>({});
   const [taskAgents, setTaskAgents] = useState<Record<string, string>>({});
   const [providerSelections, setProviderSelections] = useState<string[]>([]);
   const [buildRuns, setBuildRuns] = useState<Record<string, WorkflowRun[]>>({});
   const [artifacts, setArtifacts] = useState<Record<string, Artifact[]>>({});
+  const [buildLogs, setBuildLogs] = useState<Record<string, string>>({});
   const [responses, setResponses] = useState<Record<string, ProviderResponse[]>>({});
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [createdRepositoryUrl, setCreatedRepositoryUrl] = useState('');
 
   const activeProviders = useMemo(
     () => providers.filter((provider) =>
@@ -177,6 +262,8 @@ export function ProjectsView({
         requestJson<GitHubStatus>('/api/github/status'),
         requestJson<{ providers: ConnectedProvider[] }>('/api/integrations/catalog'),
       ]);
+      setGithubConnected(github.connected);
+      setGithubLogin(github.user?.login ?? '');
       setRepositories(github.connected ? github.repositories ?? [] : []);
       setCsrfToken(github.csrfToken ?? '');
       setProviders(catalog.providers);
@@ -199,32 +286,169 @@ export function ProjectsView({
   };
 
   const createProject = () => {
-    const selected = repositories.find((repository) => String(repository.id) === repositoryId);
     const name = projectName.trim();
-    if (!selected || !name || !csrfToken) return;
+    const description = projectDescription.trim();
+    const selected = repositories.find((repository) => String(repository.id) === repositoryId);
+    if ((!selected && repositoryMode === 'existing') || !name || !csrfToken) return;
+    if (repositoryMode === 'new' && !newRepositoryName.trim()) return;
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
     const branch = `feature/project-${slug || 'workspace'}-${Date.now().toString(36)}`;
-    if (!window.confirm(`Create branch "${branch}" in ${selected.fullName} for this project?`)) return;
+    const targetRepository = repositoryMode === 'new'
+      ? newRepositoryName.trim()
+      : selected?.fullName ?? '';
+    const visibility = newRepositoryPrivate ? 'private' : 'public';
+    const scaffoldFileCount = SCAFFOLD_FILE_COUNTS[projectStack];
+    if (!window.confirm(
+      `${repositoryMode === 'new' ? `Create a new ${visibility} repository "${targetRepository}", then create` : 'Create'} branch "${branch}" and commit ${scaffoldFileCount} starter files for "${name}" (${projectStack})?`
+    )) return;
     void run('create-project', async () => {
+      let projectRepository = selected;
+      if (repositoryMode === 'new') {
+        const created = await requestJson<{
+          verified: boolean;
+          appAccess: boolean;
+          installationRequired: boolean;
+          permissions: Record<string, string>;
+          repository: Repository & { url: string; private: boolean };
+        }>('/api/github/repositories/create', {
+        method: 'POST',
+        csrf: csrfToken,
+          body: {
+            name: newRepositoryName.trim(),
+            description,
+            private: newRepositoryPrivate,
+            approved: true,
+          },
+        });
+        setCreatedRepositoryUrl(created.repository.url);
+        if (!created.verified) {
+          throw new Error('GitHub created the repository, but JARVIS could not verify it. Check GitHub before retrying.');
+        }
+        if (!created.appAccess) {
+          setNotice(
+            `Repository ${created.repository.fullName} was created and verified, but the JARVIS GitHub App is not installed on it. Install the App, add the repository in GitHub → Save selection, then create a workspace.`
+          );
+          await refreshConnections();
+          return;
+        }
+        if (created.permissions.contents !== 'write') {
+          setNotice(
+            `Repository ${created.repository.fullName} was created and verified, but the GitHub App needs Contents: write before JARVIS can create a project branch.`
+          );
+          await refreshConnections();
+          return;
+        }
+        projectRepository = created.repository;
+        setRepositories((current) => [
+          ...current.filter((repository) => repository.id !== created.repository.id),
+          created.repository,
+        ]);
+        setRepositoryId(String(created.repository.id));
+      }
+
+      if (!projectRepository) throw new Error('Choose an authorized GitHub repository.');
       await requestJson('/api/github/branches', {
         method: 'POST',
         csrf: csrfToken,
-        body: { repositoryId: selected.id, name: branch, approved: true },
+        body: { repositoryId: projectRepository.id, name: branch, approved: true },
       });
       const project: ProjectWorkspace = {
         id: crypto.randomUUID(),
         name,
+        description,
         kind: projectKind,
-        repositoryId: selected.id,
-        repository: selected.fullName,
-        defaultBranch: selected.defaultBranch,
+        stack: projectStack,
+        repositoryId: projectRepository.id,
+        repository: projectRepository.fullName,
+        defaultBranch: projectRepository.defaultBranch,
         branch,
         createdAt: new Date().toISOString(),
-        tasks: [],
+        scaffolded: false,
+        tasks: [
+          {
+            id: crypto.randomUUID(),
+            title: 'Analyze requirements and define acceptance criteria',
+            assignedAgentId: 'agent-planning',
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: crypto.randomUUID(),
+            title: 'Review architecture and scaffold for correctness',
+            assignedAgentId: 'agent-coding',
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: crypto.randomUUID(),
+            title: 'Plan and add project-specific tests',
+            assignedAgentId: 'agent-verification',
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: crypto.randomUUID(),
+            title: 'Fix verified build and test failures',
+            assignedAgentId: 'agent-developer',
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          },
+        ],
       };
       setProjects((current) => [project, ...current]);
+
+      const scaffold = await requestJson<{ completed: boolean; files: Array<{ path: string; url: string }> }>(
+        '/api/github/projects/scaffold',
+        {
+          method: 'POST',
+          csrf: csrfToken,
+          body: {
+            repositoryId: projectRepository.id,
+            branch,
+            name,
+            description,
+            stack: projectStack,
+            approved: true,
+          },
+        }
+      );
+      if (!scaffold.completed) {
+        setNotice(`Workspace branch is ready, but only ${scaffold.files.length} scaffold files were committed. Inspect the branch before retrying.`);
+        return;
+      }
+      setProjects((current) => current.map((item) =>
+        item.id === project.id ? { ...item, scaffolded: true } : item
+      ));
       setProjectName('');
-      setNotice(`Workspace created on ${selected.fullName}:${branch}.`);
+      setProjectDescription('');
+      setNewRepositoryName('');
+      setNotice(`Created ${project.stack} scaffold (${scaffold.files.length} files) on ${project.repository}:${branch}. GitHub Actions will report builds when a matching workflow runs.`);
+    });
+  };
+
+  const scaffoldExistingProject = (project: ProjectWorkspace) => {
+    if (!csrfToken || !window.confirm(`Commit ${SCAFFOLD_FILE_COUNTS[project.stack]} starter files for "${project.name}" to ${project.branch}?`)) return;
+    void run(`scaffold-${project.id}`, async () => {
+      const result = await requestJson<{ completed: boolean; files: Array<{ path: string }> }>(
+        '/api/github/projects/scaffold',
+        {
+          method: 'POST',
+          csrf: csrfToken,
+          body: {
+            repositoryId: project.repositoryId,
+            branch: project.branch,
+            name: project.name,
+            description: project.description,
+            stack: project.stack,
+            approved: true,
+          },
+        }
+      );
+      if (!result.completed) throw new Error(`Scaffolding did not complete (${result.files.length} committed files). Inspect the branch before retrying.`);
+      setProjects((current) => current.map((item) =>
+        item.id === project.id ? { ...item, scaffolded: true } : item
+      ));
+      setNotice(`Committed ${result.files.length} starter files to ${project.branch}.`);
     });
   };
 
@@ -319,6 +543,37 @@ export function ProjectsView({
     });
   };
 
+  const analyzeBuild = (project: ProjectWorkspace, workflowRun: WorkflowRun) => {
+    void run(`analyze-${workflowRun.id}`, async () => {
+      const params = new URLSearchParams({
+        repositoryId: String(project.repositoryId),
+        runId: String(workflowRun.id),
+      });
+      const { jobs } = await requestJson<{ jobs: Array<{ id: number; name: string; status: string; conclusion: string | null }> }>(
+        `/api/github/actions/jobs?${params}`
+      );
+      const logResults = await Promise.all(jobs.map(async (job) => {
+        const query = new URLSearchParams({ repositoryId: String(project.repositoryId) });
+        const response = await fetch(
+          `/api/github/actions/jobs/${job.id}/logs?${query}`,
+          { credentials: 'same-origin' }
+        );
+        if (!response.ok) return `${job.name}: log unavailable (${response.status}).`;
+        const contentType = response.headers.get('content-type') ?? '';
+        if (contentType.includes('zip')) {
+          return `${job.name}: GitHub returned a zipped log archive; open the run to inspect it.`;
+        }
+        return `${job.name} [${job.conclusion ?? job.status}]:\n${(await response.text()).slice(-4000)}`;
+      }));
+      const logText = logResults.join('\n\n').slice(0, 12_000);
+      setBuildLogs((current) => ({ ...current, [String(workflowRun.id)]: logText }));
+      onSendTaskToChat(
+        `Analyze this actual GitHub Actions run. Identify the failing test/build step and propose a fix. Do not claim code changes or reruns occurred.\nProject: ${project.name}\nRepository: ${project.repository}\nBranch: ${workflowRun.branch}\nRun status: ${workflowRun.status}\nConclusion: ${workflowRun.conclusion ?? 'not concluded'}\nRun URL: ${workflowRun.url}\nJob logs:\n${logText}`,
+        'agent-coding'
+      );
+    });
+  };
+
   const deleteProject = (project: ProjectWorkspace) => {
     if (!window.confirm(`Remove the local workspace "${project.name}"? Its GitHub repository and branch will not be deleted.`)) return;
     setProjects((current) => current.filter((item) => item.id !== project.id));
@@ -335,6 +590,11 @@ export function ProjectsView({
           <p className="mt-1 max-w-3xl text-sm text-[var(--text-secondary)]">
             Keep project tasks and development branches separate. GitHub builds and connected AI provider responses are fetched live when requested.
           </p>
+          {githubConnected && (
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              GitHub account: @{githubLogin || 'connected account'} · new repositories are created under this account.
+            </p>
+          )}
         </div>
         <button type="button" className={secondaryButtonClass} onClick={() => void refreshConnections()} disabled={Boolean(busy)}>
           <RefreshCw size={15} /> Refresh connections
@@ -351,7 +611,7 @@ export function ProjectsView({
             This creates an isolated feature branch in a repository already selected and authorized in GitHub. Repository creation and source scaffolding are not performed here.
           </p>
         </div>
-        {repositories.length === 0 ? (
+        {!githubConnected ? (
           <p className="rounded-lg bg-[var(--surface-subtle)] p-3 text-sm text-[var(--text-secondary)]">
             Connect GitHub and select at least one authorized repository before creating a workspace.
           </p>
@@ -364,19 +624,76 @@ export function ProjectsView({
               placeholder="Project name"
               maxLength={100}
             />
-            <select className={inputClass} value={projectKind} onChange={(event) => setProjectKind(event.target.value as ProjectKind)}>
+            <textarea
+              className={`${inputClass} min-h-20`}
+              value={projectDescription}
+              onChange={(event) => setProjectDescription(event.target.value)}
+              placeholder="Describe what the application should do"
+              maxLength={1000}
+            />
+            <select
+              className={inputClass}
+              value={projectKind}
+              onChange={(event) => {
+                const nextKind = event.target.value as ProjectKind;
+                setProjectKind(nextKind);
+                setProjectStack(STACKS_BY_KIND[nextKind][0].id);
+              }}
+            >
               {PROJECT_KINDS.map((kind) => <option key={kind.id} value={kind.id}>{kind.label}</option>)}
             </select>
-            <select className={inputClass} value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)}>
-              <option value="">Select an authorized repository</option>
-              {repositories.map((repository) => (
-                <option key={repository.id} value={repository.id}>{repository.fullName}</option>
-              ))}
+            <select className={inputClass} value={projectStack} onChange={(event) => setProjectStack(event.target.value as ProjectStack)}>
+              {STACKS_BY_KIND[projectKind].map((stack) => <option key={stack.id} value={stack.id}>{stack.label}</option>)}
             </select>
-            <button type="button" className={buttonClass} onClick={createProject} disabled={!projectName.trim() || !repositoryId || !csrfToken || Boolean(busy)}>
-              <GitBranch size={15} /> Create branch & workspace
+            <select className={inputClass} value={repositoryMode} onChange={(event) => setRepositoryMode(event.target.value as 'existing' | 'new')}>
+              <option value="existing">Use authorized repository</option>
+              <option value="new">Create a new GitHub repository</option>
+            </select>
+            {repositoryMode === 'existing' ? (
+              <select className={inputClass} value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)}>
+                <option value="">Select an authorized repository</option>
+                {repositories.map((repository) => (
+                  <option key={repository.id} value={repository.id}>{repository.fullName}</option>
+                ))}
+              </select>
+            ) : (
+              <>
+                <input
+                  className={inputClass}
+                  value={newRepositoryName}
+                  onChange={(event) => setNewRepositoryName(event.target.value)}
+                  placeholder="New repository name"
+                  maxLength={100}
+                />
+                <label className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+                  <input type="checkbox" checked={newRepositoryPrivate} onChange={(event) => setNewRepositoryPrivate(event.target.checked)} />
+                  Create as private (uncheck for public)
+                </label>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Creates under the authenticated account @{repositories[0]?.fullName.split('/')[0] ?? 'connected GitHub account'}. The GitHub App needs permission to create repositories and must be installed on the new repository to scaffold files.
+                </p>
+              </>
+            )}
+            <button
+              type="button"
+              className={buttonClass}
+              onClick={createProject}
+              disabled={
+                !projectName.trim() ||
+                !csrfToken ||
+                Boolean(busy) ||
+                (repositoryMode === 'existing' && !repositoryId) ||
+                (repositoryMode === 'new' && !/^[A-Za-z0-9._-]{1,100}$/.test(newRepositoryName.trim()))
+              }
+            >
+              <GitBranch size={15} /> Create repository, branch & scaffold
             </button>
           </div>
+        )}
+        {createdRepositoryUrl && (
+          <a className="inline-flex items-center gap-2 text-sm text-[var(--accent-blue)] hover:underline" href={createdRepositoryUrl} target="_blank" rel="noreferrer">
+            Open most recently created repository <ExternalLink size={14} />
+          </a>
         )}
       </section>
 
@@ -403,8 +720,9 @@ export function ProjectsView({
                   <div>
                     <h3 className="font-semibold">{project.name}</h3>
                     <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                      {PROJECT_KINDS.find((kind) => kind.id === project.kind)?.label} · {project.repository}
+                      {PROJECT_KINDS.find((kind) => kind.id === project.kind)?.label} · {STACKS_BY_KIND[project.kind].find((stack) => stack.id === project.stack)?.label} · {project.repository}
                     </p>
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{project.description}</p>
                     <p className="mt-1 flex items-center gap-1 font-mono text-xs text-[var(--text-muted)]">
                       <GitBranch size={13} /> {project.branch} · base {project.defaultBranch}
                     </p>
@@ -419,6 +737,11 @@ export function ProjectsView({
                     <button type="button" className={secondaryButtonClass} onClick={() => refreshBuilds(project)} disabled={Boolean(busy)}>
                       <RefreshCw size={14} /> Check GitHub builds
                     </button>
+                    {!project.scaffolded && (
+                      <button type="button" className={secondaryButtonClass} onClick={() => scaffoldExistingProject(project)} disabled={Boolean(busy)}>
+                        Retry scaffold
+                      </button>
+                    )}
                     <button type="button" className={secondaryButtonClass} onClick={() => deleteProject(project)}>
                       Remove workspace
                     </button>
@@ -520,7 +843,17 @@ export function ProjectsView({
                           <div className="mt-2 flex flex-wrap gap-2">
                             <a className={secondaryButtonClass} href={workflowRun.url} target="_blank" rel="noreferrer">Open run <ExternalLink size={13} /></a>
                             <button type="button" className={secondaryButtonClass} onClick={() => loadArtifacts(project, workflowRun)} disabled={Boolean(busy)}>List artifacts</button>
+                            {workflowRun.conclusion === 'failure' && (
+                              <button type="button" className={secondaryButtonClass} onClick={() => analyzeBuild(project, workflowRun)} disabled={Boolean(busy)}>
+                                Analyze failure with Coding Agent
+                              </button>
+                            )}
                           </div>
+                          {buildLogs[String(workflowRun.id)] && (
+                            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-[var(--canvas)] p-2 text-xs">
+                              {buildLogs[String(workflowRun.id)]}
+                            </pre>
+                          )}
                           {(artifacts[String(workflowRun.id)] ?? []).map((artifact) => (
                             <div key={artifact.id} className="mt-2 flex items-center justify-between gap-2 text-xs">
                               <span>{artifact.name} · {(artifact.sizeInBytes / (1024 * 1024)).toFixed(2)} MiB</span>
