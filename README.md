@@ -15,8 +15,31 @@ JARVIS AI is a modular personal AI assistant featuring one central Hindi, Hingli
 ## Setup (Local Web Hub)
 1. Install dependencies: `npm install`
 2. Set `GEMINI_API_KEY` in your server environment (never commit real keys or expose them to client code).
-3. Run development server: `npm run dev`
-4. Type-check and build: `npm run lint && npm run build`
+3. Configure GitHub App OAuth as described below, if GitHub access is wanted.
+4. Run development server: `npm run dev`
+5. Type-check, test the GitHub integration, and build: `npm run lint && npm run test:github && npm run build`
+
+### GitHub App connection
+Create a **GitHub App** (not a classic OAuth App) and configure its user authorization callback as
+`https://<your-app-host>/api/github/callback`. Use the same HTTPS origin for `APP_URL`. Grant only
+the repository permissions needed by the user: **Metadata: read-only**, **Contents: read and write**,
+and **Pull requests: read and write**. Install the App only on repositories that JARVIS should be
+able to access; the Command Center then applies a second, session-specific repository selection.
+The App's installation permissions remain the upper bound. Do not enable permissions for issues,
+administration, workflows, or organization membership for this integration.
+
+Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_URL`, and a random
+`SESSION_ENCRYPTION_KEY` of at least 32 characters in the server's environment/secrets manager.
+For example, generate the encryption key with `openssl rand -base64 48`. Never put real values in
+`.env.example`, frontend variables, logs, or commits. Configure the GitHub App callback URL to the
+exact host used by `APP_URL`. Production must use HTTPS. The server stores access/refresh tokens
+encrypted in its in-memory session store, and the browser receives only an expiring HttpOnly,
+Secure, SameSite=Lax session cookie. Server restarts invalidate sessions; users can reconnect.
+
+The GitHub tab provides repository browsing, source reading and code search, plus explicitly
+confirmed branch creation, file commits on non-default branches, and pull request creation. Every
+write is bound to a selected installed repository and rechecked against the App's installation
+permissions. JARVIS does not merge pull requests or write to `main`/the repository default branch.
 
 ## Free vs Metered Dependencies
 - **Free & Open Source:** React, Vite, Tailwind CSS, Express, Lucide Icons, browser Web Speech API (OS/browser dependent), localStorage / Android Room / DataStore.

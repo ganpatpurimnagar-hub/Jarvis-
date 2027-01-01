@@ -31,6 +31,8 @@ import {
   SecurityClass,
 } from './shared/types.ts';
 import { THEMES } from './shared/themes.ts';
+import { createGitHubRouter } from './server/githubRoutes.ts';
+import { SessionStore } from './server/sessionStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,6 +52,18 @@ const ai = geminiApiKey
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
+const githubSessions = new SessionStore(process.env.SESSION_ENCRYPTION_KEY);
+app.use(
+  '/api/github',
+  createGitHubRouter({
+    config: {
+      clientId: process.env.GITHUB_CLIENT_ID?.trim(),
+      clientSecret: process.env.GITHUB_CLIENT_SECRET?.trim(),
+      appUrl: process.env.APP_URL?.trim(),
+    },
+    sessions: githubSessions,
+  })
+);
 
 // Simple safe URL validator to prevent javascript: or data: links
 function sanitizeHttpUrl(raw: string | undefined): string | null {

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo.tsx';
 
-export type NavTab = 'chat' | 'activity' | 'registry' | 'architecture' | 'settings';
+export type NavTab = 'chat' | 'activity' | 'registry' | 'architecture' | 'github' | 'settings';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -15,6 +15,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
   { id: 'activity', label: 'Activity' },
   { id: 'registry', label: 'Registry' },
   { id: 'architecture', label: 'Architecture' },
+  { id: 'github', label: 'GitHub' },
   { id: 'settings', label: 'Settings' },
 ];
 
