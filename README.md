@@ -53,6 +53,41 @@ These steps require credentials supplied through the deployment secret manager; 
 sent in chat or committed to source. Automated tests cover these flows with a mock GitHub API;
 they do not claim a real OAuth callback succeeded unless a live callback was observed.
 
+Exact GitHub App setup:
+1. On GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub App**.
+2. Set the homepage URL to `APP_URL` and set `Callback URL` to exactly
+   `${APP_URL}/api/github/callback` (for example, `https://jarvis.example.com/api/github/callback`).
+3. Enable **Request user authorization (OAuth) during installation** or equivalent user-authorization
+   settings supported by GitHub for your GitHub App.
+4. Use minimal repository permissions: **Metadata: Read-only**, **Contents: Read & write**,
+   and **Pull requests: Read & write**. Do not grant Actions, Administration, Secrets, Workflows,
+   Packages, Issues, or organization administration unless a separate future feature requires them.
+5. Install the App on only the test and intended repositories, then complete JARVIS authorization
+   through `/api/github/connect`.
+6. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_ENCRYPTION_KEY`, and `APP_URL` only in
+   the server/deployment secret manager. `APP_URL` must be the exact HTTPS origin without a path,
+   query string, fragment, or credential.
+7. Generate `SESSION_ENCRYPTION_KEY` with `openssl rand -base64 48`, but configure the result only
+   as a deployment secret.
+
+Live verification checklist:
+- Confirm the GitHub App callback is the exact callback URL above.
+- Confirm `/api/github/status` reports `configured: true` and `callbackUrl` without exposing secrets.
+- Complete `/api/github/connect` in a browser and confirm `/api/github/status` reports
+  `connected: true` with the genuine GitHub login.
+- Confirm `/api/github/available-repositories` returns only repositories where the App is installed.
+- Read a file and run code search.
+- Create `feature/jarvis-live-verification`, create a disposable test file, commit it, and open a PR.
+- Attempt unauthorized access without a JARVIS session and with an unselected or unrelated
+  repository ID; both must be denied.
+- Disconnect, confirm the browser session cookie is removed, verify `revoked` is true where GitHub
+  confirms revocation, then reconnect and repeat status and repository checks.
+
+The live account CLI check is separate from JARVIS OAuth: a GitHub CLI login confirms account/API
+access, but it does not prove JARVIS OAuth callback, app installation, token exchange, or user
+session. Live JARVIS OAuth is complete only after a browser authorization callback and successful
+server status/repository checks using real app credentials.
+
 ### AI Store and provider adapters
 The **AI Store** tab uses bundled server adapters; it does not download proprietary models. The
 Gemini adapter uses the existing `GEMINI_API_KEY` and Gemini Interactions API. The optional OpenAI

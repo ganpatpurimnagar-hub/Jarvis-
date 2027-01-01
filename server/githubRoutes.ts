@@ -320,16 +320,37 @@ export function createGitHubRouter(options: GitHubRouterOptions): Router {
   const router = Router();
   const states = new Map<string, number>();
 
+  router.use((req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const origin = req.get('origin');
+      const appOrigin = getAppOrigin(config.appUrl);
+      if (origin && appOrigin && origin !== appOrigin) {
+        res.status(403).json({ error: 'Cross-origin GitHub requests are not allowed.' });
+        return;
+      }
+      if (req.get('sec-fetch-site') === 'cross-site') {
+        res.status(403).json({ error: 'Cross-origin GitHub requests are not allowed.' });
+        return;
+      }
+    }
+    next();
+  });
+
   router.get('/status', (req, res) => {
     const ready = isConfigured(config, sessions);
     const session = getSession(req, sessions);
     if (!session) {
-      res.json({ configured: ready, connected: false });
+      res.json({
+        configured: ready,
+        connected: false,
+        callbackUrl: ready ? callbackUrl(config) : null,
+      });
       return;
     }
     res.json({
       configured: ready,
       connected: true,
+      callbackUrl: ready ? callbackUrl(config) : null,
       user: { login: session.login, avatarUrl: session.avatarUrl },
       csrfToken: session.csrfToken,
       repositories: session.repositories.map(({ id, fullName, defaultBranch }) => ({

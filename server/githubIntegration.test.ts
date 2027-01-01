@@ -123,6 +123,24 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
   const base = `http://127.0.0.1:${address.port}`;
 
   try {
+    const unauthorizedStatus = await fetch(`${base}/api/github/status`);
+    assert.equal((await unauthorizedStatus.json() as { connected: boolean }).connected, false);
+    const unauthorizedWrite = await fetch(`${base}/api/github/branches`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repositoryId: 9, name: 'unauthorized', approved: true }),
+    });
+    assert.equal(unauthorizedWrite.status, 401);
+    const crossOriginWrite = await fetch(`${base}/api/github/branches`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://attacker.test',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ repositoryId: 9, name: 'cross-origin', approved: true }),
+    });
+    assert.equal(crossOriginWrite.status, 403);
+
     const start = await fetch(`${base}/api/github/connect`, { redirect: 'manual' });
     assert.equal(start.status, 302);
     const stateCookie = start.headers.get('set-cookie')?.match(/jarvis_github_state=([^;,]+)/)?.[1];
