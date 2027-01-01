@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
 import {
   clearSecureCookie,
@@ -21,6 +23,7 @@ const GITHUB_API = 'https://api.github.com';
 const GITHUB_OAUTH = 'https://github.com/login/oauth';
 const STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_ACTION_LOG_BYTES = 10 * 1024 * 1024;
 const MAX_BRANCH_LENGTH = 200;
 
 interface GitHubConfig {
@@ -118,11 +121,108 @@ async function githubRequest<T>(
       response.status,
       response.status === 401
         ? 'GitHub authorization failed. Reconnect GitHub.'
-        : 'GitHub rejected the requested operation.'
+        : response.status === 403
+          ? 'GitHub denied this request. Check the GitHub App permissions and repository installation.'
+          : 'GitHub rejected the requested operation.'
     );
   }
   if (response.status === 204) return undefined as T;
   return jsonResponse<T>(response);
+}
+
+function githubHeaders(session: GitHubSession): HeadersInit {
+  return {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${session.accessToken}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'JARVIS-AI-Command-Center',
+  };
+}
+
+function selectedActionsRepository(
+  session: GitHubSession,
+  repositoryId: unknown,
+  res: Response
+): GitHubRepository | null {
+  const repository = selectedRepository(session, repositoryId);
+  if (!repository) {
+    res.status(403).json({ error: 'Select an authorized repository first.' });
+    return null;
+  }
+  if (!['read', 'write'].includes(repository.installationPermissions.actions ?? '')) {
+    res.status(403).json({
+      error: 'GitHub Actions access is not granted. Set the GitHub App Actions: read permission and update its installation.',
+    });
+    return null;
+  }
+  return repository;
+}
+
+async function githubActionDownload(
+  session: GitHubSession,
+  path: string,
+  fetcher: Fetcher
+): Promise<globalThis.Response> {
+  if (session.tokenExpiresAt && session.tokenExpiresAt <= Date.now()) {
+    throw new GitHubApiError(401, 'GitHub authorization has expired. Reconnect GitHub.');
+  }
+  const response = await fetcher(`${GITHUB_API}${path}`, {
+    headers: githubHeaders(session),
+    redirect: 'follow',
+  });
+  if (!response.ok) {
+    throw new GitHubApiError(
+      response.status,
+      response.status === 401
+        ? 'GitHub authorization failed. Reconnect GitHub.'
+        : response.status === 403
+          ? 'GitHub denied this request. Check the GitHub App Actions read permission.'
+          : 'GitHub rejected the requested Actions download.'
+    );
+  }
+  return response;
+}
+
+async function* responseChunks(
+  body: ReadableStream<Uint8Array>
+): AsyncGenerator<Uint8Array> {
+  const reader = body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function readLimitedBody(
+  body: ReadableStream<Uint8Array>,
+  maximumBytes: number
+): Promise<Buffer> {
+  const reader = body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maximumBytes) {
+        await reader.cancel();
+        throw new GitHubApiError(
+          413,
+          'This job log is too large to display inline. Open the workflow run on GitHub to inspect it.'
+        );
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes);
 }
 
 class GitHubApiError extends Error {
@@ -788,6 +888,252 @@ export function createGitHubRouter(options: GitHubRouterOptions): Router {
         fetcher
       );
       res.status(201).json({ number: result.number, url: result.html_url });
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/actions/workflows', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedActionsRepository(session, req.query.repositoryId, res);
+      if (!repository) return;
+      const result = await githubRequest<{
+        total_count: number;
+        workflows: Array<{
+          id: number;
+          name: string;
+          path: string;
+          state: string;
+          html_url: string;
+        }>;
+      }>(session, repoApiPath(repository, '/actions/workflows?per_page=100'), {}, fetcher);
+      res.json({
+        workflows: result.workflows.map((workflow) => ({
+          id: workflow.id,
+          name: workflow.name,
+          path: workflow.path,
+          state: workflow.state,
+          url: workflow.html_url,
+        })),
+      });
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/actions/runs', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedActionsRepository(session, req.query.repositoryId, res);
+      if (!repository) return;
+      const workflowId =
+        typeof req.query.workflowId === 'string' ? req.query.workflowId.trim() : '';
+      const branch = typeof req.query.branch === 'string' ? req.query.branch.trim() : '';
+      if (workflowId && !/^\d+$/.test(workflowId)) {
+        res.status(400).json({ error: 'Choose a valid workflow.' });
+        return;
+      }
+      if (branch.length > 255 || /[\u0000-\u001f]/.test(branch)) {
+        res.status(400).json({ error: 'Choose a valid branch name.' });
+        return;
+      }
+      const query = new URLSearchParams({ per_page: '30' });
+      if (branch) query.set('branch', branch);
+      const suffix = workflowId
+        ? `/actions/workflows/${encodeURIComponent(workflowId)}/runs?${query}`
+        : `/actions/runs?${query}`;
+      const result = await githubRequest<{
+        workflow_runs: Array<{
+          id: number;
+          name: string | null;
+          workflow_id: number;
+          run_number: number;
+          event: string;
+          status: string;
+          conclusion: string | null;
+          head_branch: string;
+          head_sha: string;
+          html_url: string;
+          created_at: string;
+          updated_at: string;
+        }>;
+      }>(session, repoApiPath(repository, suffix), {}, fetcher);
+      res.json({
+        runs: result.workflow_runs.map((run) => ({
+          id: run.id,
+          name: run.name ?? 'GitHub Actions workflow',
+          workflowId: run.workflow_id,
+          runNumber: run.run_number,
+          event: run.event,
+          status: run.status,
+          conclusion: run.conclusion,
+          branch: run.head_branch,
+          commit: run.head_sha,
+          url: run.html_url,
+          createdAt: run.created_at,
+          updatedAt: run.updated_at,
+        })),
+      });
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/actions/jobs', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedActionsRepository(session, req.query.repositoryId, res);
+      if (!repository) return;
+      const runId = Number(req.query.runId);
+      if (!Number.isSafeInteger(runId) || runId <= 0) {
+        res.status(400).json({ error: 'Choose a valid workflow run.' });
+        return;
+      }
+      const result = await githubRequest<{
+        jobs: Array<{
+          id: number;
+          name: string;
+          status: string;
+          conclusion: string | null;
+          started_at: string | null;
+          completed_at: string | null;
+          html_url: string;
+        }>;
+      }>(
+        session,
+        repoApiPath(repository, `/actions/runs/${runId}/jobs?per_page=100`),
+        {},
+        fetcher
+      );
+      res.json({
+        jobs: result.jobs.map((job) => ({
+          id: job.id,
+          name: job.name,
+          status: job.status,
+          conclusion: job.conclusion,
+          startedAt: job.started_at,
+          completedAt: job.completed_at,
+          url: job.html_url,
+        })),
+      });
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/actions/jobs/:jobId/logs', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedActionsRepository(session, req.query.repositoryId, res);
+      if (!repository) return;
+      const jobId = Number(req.params.jobId);
+      if (!Number.isSafeInteger(jobId) || jobId <= 0) {
+        res.status(400).json({ error: 'Choose a valid workflow job.' });
+        return;
+      }
+      const response = await githubActionDownload(
+        session,
+        repoApiPath(repository, `/actions/jobs/${jobId}/logs`),
+        fetcher
+      );
+      const contentLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(contentLength) && contentLength > MAX_ACTION_LOG_BYTES) {
+        res.status(413).json({ error: 'This job log is too large to display inline. Open the workflow run on GitHub to inspect it.' });
+        return;
+      }
+      const content = response.body
+        ? await readLimitedBody(response.body, MAX_ACTION_LOG_BYTES)
+        : Buffer.alloc(0);
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('zip') || (content[0] === 0x50 && content[1] === 0x4b)) {
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Content-Disposition', `attachment; filename="workflow-job-${jobId}-logs.zip"`);
+        res.send(content);
+        return;
+      }
+      res.type('text/plain').send(content.toString('utf8'));
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/actions/artifacts', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedActionsRepository(session, req.query.repositoryId, res);
+      if (!repository) return;
+      const runId = Number(req.query.runId);
+      if (!Number.isSafeInteger(runId) || runId <= 0) {
+        res.status(400).json({ error: 'Choose a valid workflow run.' });
+        return;
+      }
+      const result = await githubRequest<{
+        artifacts: Array<{
+          id: number;
+          name: string;
+          size_in_bytes: number;
+          expired: boolean;
+          created_at: string;
+          expires_at: string;
+        }>;
+      }>(
+        session,
+        repoApiPath(repository, `/actions/runs/${runId}/artifacts?per_page=100`),
+        {},
+        fetcher
+      );
+      res.json({
+        artifacts: result.artifacts.map((artifact) => ({
+          id: artifact.id,
+          name: artifact.name,
+          sizeInBytes: artifact.size_in_bytes,
+          expired: artifact.expired,
+          createdAt: artifact.created_at,
+          expiresAt: artifact.expires_at,
+        })),
+      });
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/actions/artifacts/:artifactId/download', async (req, res) => {
+    const session = await activeSession(req, res, config, sessions, fetcher);
+    if (!session) return;
+    const repository = selectedActionsRepository(session, req.query.repositoryId, res);
+    if (!repository) return;
+    const artifactId = Number(req.params.artifactId);
+    if (!Number.isSafeInteger(artifactId) || artifactId <= 0) {
+      res.status(400).json({ error: 'Choose a valid workflow artifact.' });
+      return;
+    }
+    try {
+      const response = await githubActionDownload(
+        session,
+        repoApiPath(repository, `/actions/artifacts/${artifactId}/zip`),
+        fetcher
+      );
+      if (!response.body) {
+        res.status(502).json({ error: 'GitHub returned an empty artifact download.' });
+        return;
+      }
+      res.setHeader('Content-Type', response.headers.get('content-type') ?? 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="workflow-artifact-${artifactId}.zip"`);
+      try {
+        await pipeline(Readable.from(responseChunks(response.body)), res);
+      } catch (error) {
+        if (res.headersSent) {
+          res.destroy(error instanceof Error ? error : new Error('Artifact download failed.'));
+          return;
+        }
+        throw error;
+      }
     } catch (error) {
       respondWithGitHubError(res, error);
     }

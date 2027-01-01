@@ -83,6 +83,9 @@ test('session persistence, expiry, and encryption-key requirement', () => {
 test('OAuth, repository selection, read access, denied writes, branch commits, and pull requests', async () => {
   let contentsPermission: 'read' | 'write' = 'read';
   let pullRequestPermission: 'read' | 'write' = 'write';
+  let actionsPermission: 'read' | undefined;
+  let denyActionsWorkflowRead = false;
+  let returnLargeActionLog = false;
   const githubCalls: Array<{ method: string; path: string; body?: string }> = [];
   const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
@@ -102,7 +105,11 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
       return response([
         {
           id: 77,
-          permissions: { contents: contentsPermission, pull_requests: pullRequestPermission },
+          permissions: {
+            contents: contentsPermission,
+            pull_requests: pullRequestPermission,
+            ...(actionsPermission ? { actions: actionsPermission } : {}),
+          },
         },
       ]);
     }
@@ -111,6 +118,118 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
     }
     if (url.pathname === '/search/code') {
       return response({ total_count: 1, items: [{ name: 'README.md', path: 'README.md', sha: 'a'.repeat(40) }] });
+    }
+    if (url.pathname === '/repos/acme/demo/actions/workflows') {
+      if (denyActionsWorkflowRead) return response({ message: 'permission denied' }, 403);
+      return response({
+        total_count: 1,
+        workflows: [{
+          id: 15,
+          name: 'Build',
+          path: '.github/workflows/build.yml',
+          state: 'active',
+          html_url: 'https://github.test/acme/demo/actions/workflows/15',
+        }],
+      });
+    }
+    if (url.pathname === '/repos/acme/demo/actions/workflows/15/runs') {
+      return response({
+        workflow_runs: [{
+          id: 99,
+          name: 'Build',
+          workflow_id: 15,
+          run_number: 4,
+          event: 'push',
+          status: 'completed',
+          conclusion: 'success',
+          head_branch: 'feature/demo',
+          head_sha: 'f'.repeat(40),
+          html_url: 'https://github.test/acme/demo/actions/runs/99',
+          created_at: '2027-01-01T09:00:00Z',
+          updated_at: '2027-01-01T09:01:00Z',
+        }, {
+          id: 100,
+          name: 'Build',
+          workflow_id: 15,
+          run_number: 3,
+          event: 'push',
+          status: 'queued',
+          conclusion: null,
+          head_branch: 'feature/demo',
+          head_sha: 'e'.repeat(40),
+          html_url: 'https://github.test/acme/demo/actions/runs/100',
+          created_at: '2027-01-01T09:02:00Z',
+          updated_at: '2027-01-01T09:02:00Z',
+        }, {
+          id: 102,
+          name: 'Build',
+          workflow_id: 15,
+          run_number: 2,
+          event: 'push',
+          status: 'in_progress',
+          conclusion: null,
+          head_branch: 'feature/demo',
+          head_sha: 'd'.repeat(40),
+          html_url: 'https://github.test/acme/demo/actions/runs/102',
+          created_at: '2027-01-01T08:02:00Z',
+          updated_at: '2027-01-01T08:03:00Z',
+        }, {
+          id: 103,
+          name: 'Build',
+          workflow_id: 15,
+          run_number: 1,
+          event: 'push',
+          status: 'completed',
+          conclusion: 'failure',
+          head_branch: 'feature/demo',
+          head_sha: 'c'.repeat(40),
+          html_url: 'https://github.test/acme/demo/actions/runs/103',
+          created_at: '2027-01-01T07:02:00Z',
+          updated_at: '2027-01-01T07:03:00Z',
+        }],
+      });
+    }
+    if (url.pathname === '/repos/acme/demo/actions/runs/99/jobs') {
+      return response({
+        jobs: [{
+          id: 101,
+          name: 'Build app',
+          status: 'completed',
+          conclusion: 'success',
+          started_at: '2027-01-01T09:00:00Z',
+          completed_at: '2027-01-01T09:01:00Z',
+          html_url: 'https://github.test/acme/demo/actions/runs/99/job/101',
+        }],
+      });
+    }
+    if (url.pathname === '/repos/acme/demo/actions/jobs/101/logs') {
+      return new Response(
+        returnLargeActionLog
+          ? Buffer.alloc(10 * 1024 * 1024 + 1, 0x61)
+          : 'Build completed successfully.',
+        {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+        }
+      );
+    }
+    if (url.pathname === '/repos/acme/demo/actions/runs/99/artifacts') {
+      return response({
+        artifacts: [{
+          id: 501,
+          name: 'app-debug',
+          size_in_bytes: 4096,
+          expired: false,
+          created_at: '2027-01-01T09:00:00Z',
+          expires_at: '2027-02-01T09:00:00Z',
+        }],
+      });
+    }
+    if (url.pathname === '/repos/acme/demo/actions/artifacts/501/zip') {
+      return new Response(Buffer.from('PK test artifact'), {
+        status: 200,
+        headers: { 'Content-Type': 'application/zip' },
+      });
     }
     if (url.pathname === '/repos/acme/demo/contents' && method === 'GET') {
       return response([{ name: 'README.md', path: 'README.md', type: 'file', sha: 'a'.repeat(40), size: 12 }]);
@@ -174,6 +293,8 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
       body: JSON.stringify({ repositoryId: 9, name: 'unauthorized', approved: true }),
     });
     assert.equal(unauthorizedWrite.status, 401);
+    const unauthorizedActions = await fetch(`${base}/api/github/actions/workflows?repositoryId=9`);
+    assert.equal(unauthorizedActions.status, 401);
     const crossOriginWrite = await fetch(`${base}/api/github/branches`, {
       method: 'POST',
       headers: {
@@ -244,6 +365,17 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
       9
     );
 
+    const actionsDenied = await fetch(
+      `${base}/api/github/actions/workflows?repositoryId=9`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.equal(actionsDenied.status, 403);
+    assert.match((await actionsDenied.json() as { error: string }).error, /Actions: read/);
+    assert.equal(
+      githubCalls.some((call) => call.path.includes('/actions/workflows')),
+      false
+    );
+
     const listing = await fetch(`${base}/api/github/files?repositoryId=9`, {
       headers: { Cookie: cookieHeader },
     });
@@ -287,6 +419,88 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
       body: JSON.stringify({ repositoryIds: [9] }),
     });
     assert.equal(updateSelection.status, 200);
+
+    actionsPermission = 'read';
+    const refreshActionsPermission = await fetch(`${base}/api/github/repositories/selection`, {
+      method: 'PUT',
+      headers: {
+        Cookie: cookieHeader,
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': statusData.csrfToken,
+      },
+      body: JSON.stringify({ repositoryIds: [9] }),
+    });
+    assert.equal(refreshActionsPermission.status, 200);
+
+    const workflows = await fetch(
+      `${base}/api/github/actions/workflows?repositoryId=9`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.equal((await workflows.json() as { workflows: Array<{ id: number }> }).workflows[0].id, 15);
+    denyActionsWorkflowRead = true;
+    const githubPermissionFailure = await fetch(
+      `${base}/api/github/actions/workflows?repositoryId=9`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.equal(githubPermissionFailure.status, 403);
+    assert.match(
+      (await githubPermissionFailure.json() as { error: string }).error,
+      /GitHub denied this request/
+    );
+    denyActionsWorkflowRead = false;
+
+    const runs = await fetch(
+      `${base}/api/github/actions/runs?repositoryId=9&workflowId=15&branch=feature%2Fdemo`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    const runData = (await runs.json()) as {
+      runs: Array<{ id: number; status: string; conclusion: string | null }>;
+    };
+    assert.equal(runData.runs[0].id, 99);
+    assert.equal(runData.runs[0].status, 'completed');
+    assert.equal(runData.runs[0].conclusion, 'success');
+    assert.deepEqual(
+      runData.runs.slice(0, 4).map((run) => `${run.status}:${run.conclusion ?? 'none'}`),
+      ['completed:success', 'queued:none', 'in_progress:none', 'completed:failure']
+    );
+    assert.ok(
+      githubCalls.some((call) =>
+        call.path.includes('/actions/workflows/15/runs?') &&
+        call.path.includes('branch=feature%2Fdemo')
+      )
+    );
+
+    const jobs = await fetch(
+      `${base}/api/github/actions/jobs?repositoryId=9&runId=99`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.equal((await jobs.json() as { jobs: Array<{ id: number }> }).jobs[0].id, 101);
+
+    const logs = await fetch(
+      `${base}/api/github/actions/jobs/101/logs?repositoryId=9`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.match(await logs.text(), /Build completed successfully/);
+    returnLargeActionLog = true;
+    const oversizedLogs = await fetch(
+      `${base}/api/github/actions/jobs/101/logs?repositoryId=9`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.equal(oversizedLogs.status, 413);
+    returnLargeActionLog = false;
+
+    const artifacts = await fetch(
+      `${base}/api/github/actions/artifacts?repositoryId=9&runId=99`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.equal((await artifacts.json() as { artifacts: Array<{ name: string }> }).artifacts[0].name, 'app-debug');
+
+    const artifactDownload = await fetch(
+      `${base}/api/github/actions/artifacts/501/download?repositoryId=9`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    assert.equal(artifactDownload.headers.get('content-type'), 'application/zip');
+    assert.equal(await artifactDownload.text(), 'PK test artifact');
 
     const mainBranch = await fetch(`${base}/api/github/branches`, {
       method: 'POST',

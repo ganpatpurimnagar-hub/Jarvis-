@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExternalLink, Github, GitBranch, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { Download, ExternalLink, FileText, Github, GitBranch, RefreshCw, Search, ShieldCheck, Workflow } from 'lucide-react';
 
 interface GitHubRepository {
   id: number;
@@ -24,8 +24,55 @@ interface GitHubFile {
   size: number;
 }
 
+interface GitHubWorkflow {
+  id: number;
+  name: string;
+  path: string;
+  state: string;
+  url: string;
+}
+
+interface GitHubWorkflowRun {
+  id: number;
+  name: string;
+  workflowId: number;
+  runNumber: number;
+  event: string;
+  status: string;
+  conclusion: string | null;
+  branch: string;
+  commit: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface GitHubWorkflowJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  url: string;
+}
+
+interface GitHubWorkflowArtifact {
+  id: number;
+  name: string;
+  sizeInBytes: number;
+  expired: boolean;
+  createdAt: string;
+  expiresAt: string;
+}
+
 interface GitHubViewProps {
   onSendToChat: (prompt: string) => void;
+  initialProject?: {
+    id: string;
+    repositoryId: number;
+    branch: string;
+  } | null;
 }
 
 const cardClass =
@@ -55,7 +102,7 @@ async function requestJson<T>(
   return data;
 }
 
-export function GitHubView({ onSendToChat }: GitHubViewProps) {
+export function GitHubView({ onSendToChat, initialProject }: GitHubViewProps) {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [availableRepos, setAvailableRepos] = useState<GitHubRepository[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState('');
@@ -71,6 +118,13 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
   const [searchResults, setSearchResults] = useState<Array<{ path: string; name: string }>>([]);
   const [prTitle, setPrTitle] = useState('');
   const [prBody, setPrBody] = useState('');
+  const [workflows, setWorkflows] = useState<GitHubWorkflow[]>([]);
+  const [workflowFilter, setWorkflowFilter] = useState('');
+  const [workflowRuns, setWorkflowRuns] = useState<GitHubWorkflowRun[]>([]);
+  const [selectedRun, setSelectedRun] = useState<GitHubWorkflowRun | null>(null);
+  const [workflowJobs, setWorkflowJobs] = useState<GitHubWorkflowJob[]>([]);
+  const [workflowArtifacts, setWorkflowArtifacts] = useState<GitHubWorkflowArtifact[]>([]);
+  const [jobLogs, setJobLogs] = useState('');
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -115,6 +169,13 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
     }
   }, [loadStatus]);
 
+  useEffect(() => {
+    if (!initialProject) return;
+    setSelectedRepoId(String(initialProject.repositoryId));
+    setWorkingBranch(initialProject.branch);
+    setBranchName(initialProject.branch);
+  }, [initialProject?.id]);
+
   const run = async (label: string, operation: () => Promise<void>) => {
     setBusy(label);
     setError('');
@@ -126,6 +187,76 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
     } finally {
       setBusy('');
     }
+  };
+
+  const refreshActions = () => {
+    if (!selectedRepository) return;
+    void run('actions', async () => {
+      const base = { repositoryId: String(selectedRepository.id) };
+      const workflowParams = new URLSearchParams(base);
+      const runsParams = new URLSearchParams({
+        ...base,
+        ...(workflowFilter ? { workflowId: workflowFilter } : {}),
+      });
+      const [workflowData, runsData] = await Promise.all([
+        requestJson<{ workflows: GitHubWorkflow[] }>(
+          `/actions/workflows?${workflowParams}`
+        ),
+        requestJson<{ runs: GitHubWorkflowRun[] }>(`/actions/runs?${runsParams}`),
+      ]);
+      setWorkflows(workflowData.workflows);
+      setWorkflowRuns(runsData.runs);
+      setSelectedRun(null);
+      setWorkflowJobs([]);
+      setWorkflowArtifacts([]);
+      setJobLogs('');
+    });
+  };
+
+  const inspectWorkflowRun = (workflowRun: GitHubWorkflowRun) => {
+    if (!selectedRepository) return;
+    void run('workflow-run', async () => {
+      const params = new URLSearchParams({
+        repositoryId: String(selectedRepository.id),
+        runId: String(workflowRun.id),
+      });
+      const [jobs, artifacts] = await Promise.all([
+        requestJson<{ jobs: GitHubWorkflowJob[] }>(`/actions/jobs?${params}`),
+        requestJson<{ artifacts: GitHubWorkflowArtifact[] }>(`/actions/artifacts?${params}`),
+      ]);
+      setSelectedRun(workflowRun);
+      setWorkflowJobs(jobs.jobs);
+      setWorkflowArtifacts(artifacts.artifacts);
+      setJobLogs('');
+    });
+  };
+
+  const inspectJobLogs = (job: GitHubWorkflowJob) => {
+    if (!selectedRepository) return;
+    void run('workflow-logs', async () => {
+      const params = new URLSearchParams({ repositoryId: String(selectedRepository.id) });
+      const response = await fetch(
+        `/api/github/actions/jobs/${job.id}/logs?${params}`,
+        { credentials: 'same-origin' }
+      );
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `GitHub log request failed (${response.status}).`);
+      }
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('zip')) {
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `workflow-job-${job.id}-logs.zip`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        setJobLogs(`GitHub returned a zipped log archive for ${job.name}; it was downloaded.`);
+        return;
+      }
+      setJobLogs(await response.text());
+    });
   };
 
   const saveSelection = () => {
@@ -161,6 +292,7 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
     void run('files', async () => {
       const params = new URLSearchParams({
         repositoryId: String(selectedRepository.id),
+        ref: workingBranch || selectedRepository.defaultBranch,
         ...(filePath.trim() ? { path: filePath.trim() } : {}),
       });
       const result = await requestJson<{ files: GitHubFile[] }>(`/files?${params}`);
@@ -174,6 +306,7 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
       const params = new URLSearchParams({
         repositoryId: String(selectedRepository.id),
         path: file.path,
+        ref: workingBranch || selectedRepository.defaultBranch,
       });
       const result = await requestJson<{ path: string; sha: string; content: string }>(
         `/file?${params}`
@@ -360,7 +493,7 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium">{repo.fullName}</span>
                         <span className="block text-xs text-[var(--text-muted)]">
-                          {repo.defaultBranch} · contents {repo.permissions?.contents ?? 'not granted'} · pull requests {repo.permissions?.pull_requests ?? 'not granted'}
+                          {repo.defaultBranch} · contents {repo.permissions?.contents ?? 'not granted'} · pull requests {repo.permissions?.pull_requests ?? 'not granted'} · actions {repo.permissions?.actions ?? 'not granted'}
                         </span>
                       </span>
                     </label>
@@ -384,6 +517,8 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
                     setFilePath('');
                     setFileContent('');
                     setFileSha('');
+                    setWorkingBranch('');
+                    setBranchName('');
                   }}
                 >
                   {selectedRepositories.map((repo) => (
@@ -471,6 +606,186 @@ export function GitHubView({ onSendToChat }: GitHubViewProps) {
                     </div>
                   </section>
                 </div>
+              )}
+
+              {selectedRepository && (
+                <section className={`${cardClass} space-y-4`}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Workflow size={19} />
+                        <h2 className="font-semibold">GitHub Actions</h2>
+                      </div>
+                      <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                        Live workflow runs, job logs, and build artifacts for {selectedRepository.fullName}.
+                      </p>
+                      {selectedRepository.permissions?.actions !== 'read' &&
+                        selectedRepository.permissions?.actions !== 'write' && (
+                          <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                            Grant the GitHub App Actions: read permission, update its installation, then refresh repository selection.
+                          </p>
+                        )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <select
+                        className={`${inputClass} min-w-48`}
+                        value={workflowFilter}
+                        onChange={(event) => setWorkflowFilter(event.target.value)}
+                        aria-label="Filter workflow runs"
+                      >
+                        <option value="">All workflows</option>
+                        {workflows.map((workflow) => (
+                          <option key={workflow.id} value={workflow.id}>{workflow.name}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className={secondaryButtonClass}
+                        onClick={refreshActions}
+                        disabled={Boolean(busy)}
+                      >
+                        <RefreshCw size={15} /> Refresh runs
+                      </button>
+                    </div>
+                  </div>
+
+                  {workflows.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {workflows.map((workflow) => (
+                        <a
+                          key={workflow.id}
+                          className="rounded-full border border-[var(--border-hairline)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          href={workflow.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {workflow.name} · {workflow.state}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
+                  {workflowRuns.length === 0 ? (
+                    <p className="rounded-lg bg-[var(--surface-subtle)] p-3 text-sm text-[var(--text-secondary)]">
+                      No workflow runs loaded. Refresh runs to fetch the current GitHub Actions status.
+                    </p>
+                  ) : (
+                    <div className="grid gap-2 lg:grid-cols-2">
+                      {workflowRuns.map((workflowRun) => {
+                        const state = workflowRun.status === 'completed'
+                          ? workflowRun.conclusion ?? 'completed'
+                          : workflowRun.status;
+                        return (
+                          <article
+                            key={workflowRun.id}
+                            className="rounded-lg border border-[var(--border-hairline)] p-3"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <h3 className="text-sm font-semibold">
+                                  {workflowRun.name} · #{workflowRun.runNumber}
+                                </h3>
+                                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                                  {workflowRun.branch} · {workflowRun.event} · {new Date(workflowRun.createdAt).toLocaleString()}
+                                </p>
+                              </div>
+                              <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                state === 'success'
+                                  ? 'bg-emerald-500/10 text-emerald-600'
+                                  : state === 'failure' || state === 'cancelled'
+                                    ? 'bg-red-500/10 text-red-600'
+                                    : 'bg-amber-500/10 text-amber-700'
+                              }`}>
+                                {state.replaceAll('_', ' ')}
+                              </span>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                className={secondaryButtonClass}
+                                onClick={() => inspectWorkflowRun(workflowRun)}
+                                disabled={Boolean(busy)}
+                              >
+                                <FileText size={14} /> Jobs & artifacts
+                              </button>
+                              <a
+                                className={`${secondaryButtonClass} min-h-10`}
+                                href={workflowRun.url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Open run <ExternalLink size={14} />
+                              </a>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {selectedRun && (
+                    <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+                      <h3 className="font-semibold">
+                        Run #{selectedRun.runNumber}: jobs and artifacts
+                      </h3>
+                      <div className="grid gap-3 lg:grid-cols-2">
+                        <div className="space-y-2">
+                          <h4 className="text-sm font-medium">Jobs</h4>
+                          {workflowJobs.length === 0 ? (
+                            <p className="text-xs text-[var(--text-secondary)]">GitHub returned no jobs for this run.</p>
+                          ) : workflowJobs.map((job) => (
+                            <article key={job.id} className="rounded-lg border border-[var(--border-hairline)] p-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-medium">{job.name}</span>
+                                <span className="text-xs text-[var(--text-secondary)]">
+                                  {job.conclusion ?? job.status}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className={`${secondaryButtonClass} mt-2`}
+                                onClick={() => inspectJobLogs(job)}
+                                disabled={Boolean(busy)}
+                              >
+                                <FileText size={14} /> View logs
+                              </button>
+                            </article>
+                          ))}
+                        </div>
+                        <div className="space-y-2">
+                          <h4 className="text-sm font-medium">Artifacts</h4>
+                          {workflowArtifacts.length === 0 ? (
+                            <p className="text-xs text-[var(--text-secondary)]">No artifacts are available for this run.</p>
+                          ) : workflowArtifacts.map((artifact) => (
+                            <article key={artifact.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-hairline)] p-3">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium">{artifact.name}</p>
+                                <p className="text-xs text-[var(--text-secondary)]">
+                                  {(artifact.sizeInBytes / (1024 * 1024)).toFixed(2)} MiB · {artifact.expired ? 'expired' : `expires ${new Date(artifact.expiresAt).toLocaleDateString()}`}
+                                </p>
+                              </div>
+                              {artifact.expired ? (
+                                <span className="text-xs text-[var(--text-muted)]">Unavailable</span>
+                              ) : (
+                                <a
+                                  className={secondaryButtonClass}
+                                  href={`/api/github/actions/artifacts/${artifact.id}/download?repositoryId=${selectedRepository.id}`}
+                                >
+                                  <Download size={14} /> Download
+                                </a>
+                              )}
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                      {jobLogs && (
+                        <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-[var(--canvas)] p-3 text-xs text-[var(--text-secondary)]">
+                          {jobLogs}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </section>
               )}
             </>
           )}

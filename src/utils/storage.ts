@@ -69,6 +69,7 @@ const KEYS = {
   research: 'jarvis_ai_saved_research_v1',
   prefs: 'jarvis_ai_prefs_v1',
   agents: 'jarvis_ai_enabled_agents_v1',
+  projects: 'jarvis_ai_projects_v1',
 };
 
 export function loadJson<T>(key: keyof typeof KEYS, fallback: T): T {
@@ -114,6 +115,7 @@ export function exportAllWorkspaceData(payload: {
           creator: 'Jishant Goswami',
           origin: 'Made in Rajasthan, India',
           exportedAt: new Date().toISOString(),
+          projects: loadJson('projects', []),
           ...payload,
         },
         null,

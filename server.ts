@@ -144,7 +144,11 @@ interface RoutingPlan {
   blockedMediaRequest: boolean;
 }
 
-function planRouting(prompt: string, enabledAgentIds: string[]): RoutingPlan {
+function planRouting(
+  prompt: string,
+  enabledAgentIds: string[],
+  assignedAgentId?: string
+): RoutingPlan {
   const p = prompt.toLowerCase();
   const enabled = new Set(enabledAgentIds.length > 0 ? enabledAgentIds : AGENTS.map((a) => a.id));
 
@@ -265,6 +269,7 @@ function planRouting(prompt: string, enabledAgentIds: string[]): RoutingPlan {
     agentIds.add('agent-data');
   }
 
+  if (assignedAgentId && enabled.has(assignedAgentId)) agentIds.add(assignedAgentId);
   const finalAgentIds = Array.from(agentIds).filter(
     (id) => enabled.has(id) || id === 'agent-orchestrator'
   );
@@ -546,6 +551,17 @@ app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
     const enabledAgentIds: string[] = Array.isArray(body.enabledAgentIds)
       ? body.enabledAgentIds.filter((id: unknown) => typeof id === 'string')
       : AGENTS.map((a) => a.id);
+    const assignedAgentId =
+      typeof body.assignedAgentId === 'string' ? body.assignedAgentId : undefined;
+    if (
+      body.assignedAgentId !== undefined &&
+      (!assignedAgentId ||
+        !AGENTS.some((agent) => agent.id === assignedAgentId) ||
+        !enabledAgentIds.includes(assignedAgentId))
+    ) {
+      res.status(400).json({ error: 'Choose an enabled JARVIS agent for this task.' });
+      return;
+    }
 
     const historyInput: Array<{ role: string; content: string }> = Array.isArray(body.history)
       ? body.history
@@ -602,7 +618,7 @@ app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
         : '';
 
     const languageDetected = detectLanguage(message);
-    const plan = planRouting(message, enabledAgentIds);
+    const plan = planRouting(message, enabledAgentIds, assignedAgentId);
 
     // Handle explicit policy block (AI photo/video generation) immediately and honestly
     if (plan.blockedMediaRequest) {

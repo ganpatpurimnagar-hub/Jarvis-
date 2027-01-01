@@ -23,10 +23,11 @@ JARVIS AI is a modular personal AI assistant featuring one central Hindi, Hingli
 Create a **GitHub App** (not a classic OAuth App) and configure its user authorization callback as
 `https://<your-app-host>/api/github/callback`. Use the same HTTPS origin for `APP_URL`. Grant only
 the repository permissions needed by the user: **Metadata: read-only**, **Contents: read and write**,
-and **Pull requests: read and write**. Install the App only on repositories that JARVIS should be
+**Pull requests: read and write**, and **Actions: read-only** when workflow runs, job logs, or
+artifacts are needed. Install the App only on repositories that JARVIS should be
 able to access; the Command Center then applies a second, session-specific repository selection.
 The App's installation permissions remain the upper bound. Do not enable permissions for issues,
-administration, workflows, or organization membership for this integration.
+administration, workflow management, or organization membership for this integration.
 
 Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_URL`, and a random
 `SESSION_ENCRYPTION_KEY` of at least 32 characters in the server's environment/secrets manager.
@@ -39,10 +40,21 @@ receives only an expiring HttpOnly, Secure, SameSite=Lax session cookie. Session
 restarts while their tokens remain valid, provided the same encryption key and persistent storage
 are retained. Expired or revoked sessions must reconnect.
 
-The GitHub tab provides repository browsing, source reading and code search, plus explicitly
-confirmed branch creation, file commits on non-default branches, and pull request creation. Every
-write is bound to a selected installed repository and rechecked against the App's installation
-permissions. JARVIS does not merge pull requests or write to `main`/the repository default branch.
+The GitHub tab provides repository browsing, source reading and code search, explicitly confirmed
+branch creation, file commits on non-default branches, and pull request creation. With Actions:
+read-only permission, it lists workflows and runs, displays job status/logs, and streams available
+artifacts to the browser. Every write is bound to a selected installed repository and rechecked
+against the App's installation permissions. JARVIS does not merge pull requests or write to
+`main`/the repository default branch.
+
+### Project workspaces
+The **Projects** tab creates a local workspace record and an approved feature branch in an already
+authorized repository. Each workspace keeps its own project type, branch, task list, and branch
+build history; tasks can be routed to one of the existing 25 agents through JARVIS chat. External
+provider collaboration is offered only for connected adapters with prompt permission enabled.
+Workspace metadata and tasks are stored in browser local storage. The current connector does not
+create GitHub repositories or scaffold source trees; use **Edit source in GitHub** to work on the
+workspace branch, and configure a repository workflow to run project-specific builds and tests.
 
 #### GitHub OAuth verification
 Live verification requires real `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_URL`, and
@@ -63,8 +75,9 @@ Exact GitHub App setup:
 3. Enable **Request user authorization (OAuth) during installation** or equivalent user-authorization
    settings supported by GitHub for your GitHub App.
 4. Use minimal repository permissions: **Metadata: Read-only**, **Contents: Read & write**,
-   and **Pull requests: Read & write**. Do not grant Actions, Administration, Secrets, Workflows,
-   Packages, Issues, or organization administration unless a separate future feature requires them.
+   **Pull requests: Read & write**, and **Actions: Read-only** for workflow visibility, job logs,
+   and artifact downloads. Do not grant Administration, Secrets, Workflows, Packages, Issues, or
+   organization administration.
 5. Install the App on only the test and intended repositories, then complete JARVIS authorization
    through `/api/github/connect`.
 6. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_ENCRYPTION_KEY`, and `APP_URL` only in

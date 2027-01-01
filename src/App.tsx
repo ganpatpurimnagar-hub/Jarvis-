@@ -18,6 +18,7 @@ import { ActivityView } from './components/ActivityView.tsx';
 import { ArchitectureView } from './components/ArchitectureView.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { GitHubView } from './components/GitHubView.tsx';
+import { ProjectsView } from './components/ProjectsView.tsx';
 import { AiStoreView } from './components/AiStoreView.tsx';
 import {
   clearAllWorkspaceData,
@@ -72,6 +73,11 @@ const ALL_AGENT_IDS = AGENTS.map((a) => a.id);
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
+  const [githubProject, setGithubProject] = useState<{
+    id: string;
+    repositoryId: number;
+    branch: string;
+  } | null>(null);
 
   const [threads, setThreads] = useState<ConversationThread[]>(() => {
     const saved = loadJson<ConversationThread[]>('threads', []);
@@ -282,7 +288,12 @@ export default function App() {
     ].slice(0, 120));
   };
 
-  const handleSendMessage = async (text: string, attachments: AttachmentItem[]) => {
+  const handleSendMessage = async (
+    text: string,
+    attachments: AttachmentItem[],
+    requestedAgentIds?: string[],
+    assignedAgentId?: string
+  ) => {
     if (!effectiveThread) return;
     const threadId = effectiveThread.id;
 
@@ -375,7 +386,8 @@ export default function App() {
         body: JSON.stringify({
           message: text,
           languagePref: prefs.languagePref,
-          enabledAgentIds,
+          enabledAgentIds: requestedAgentIds ?? enabledAgentIds,
+          ...(assignedAgentId ? { assignedAgentId } : {}),
           history: historyPayload,
           memories: prefs.memoryEnabled
             ? memories.slice(0, 15).map((m) => ({
@@ -582,9 +594,9 @@ export default function App() {
     });
   };
 
-  const handleRunInChat = (prompt: string) => {
+  const handleRunInChat = (prompt: string, agentId?: string) => {
     setActiveTab('chat');
-    void handleSendMessage(prompt, []);
+    void handleSendMessage(prompt, [], agentId ? [agentId] : undefined, agentId);
   };
 
   const handleResetWorkspace = () => {
@@ -650,7 +662,19 @@ export default function App() {
 
         {activeTab === 'architecture' && <ArchitectureView />}
 
-        {activeTab === 'github' && <GitHubView onSendToChat={handleRunInChat} />}
+        {activeTab === 'github' && (
+          <GitHubView onSendToChat={handleRunInChat} initialProject={githubProject} />
+        )}
+
+        {activeTab === 'projects' && (
+          <ProjectsView
+            onSendTaskToChat={(prompt, agentId) => handleRunInChat(prompt, agentId)}
+            onOpenProject={(project) => {
+              setGithubProject(project);
+              setActiveTab('github');
+            }}
+          />
+        )}
 
         {activeTab === 'ai-store' && (
           <AiStoreView onNavigateToGitHub={() => setActiveTab('github')} />
