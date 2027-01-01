@@ -24,6 +24,31 @@ interface GitHubFile {
   size: number;
 }
 
+interface GitHubBranch {
+  name: string;
+  protected: boolean;
+  sha: string;
+}
+
+interface GitHubCommit {
+  sha: string;
+  url: string;
+  message: string;
+  author: string;
+  createdAt: string | null;
+}
+
+interface GitHubPullRequest {
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  head: string;
+  base: string;
+  createdAt: string;
+  author: string;
+}
+
 interface GitHubWorkflow {
   id: number;
   name: string;
@@ -107,6 +132,9 @@ export function GitHubView({ onSendToChat, initialProject }: GitHubViewProps) {
   const [availableRepos, setAvailableRepos] = useState<GitHubRepository[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState('');
   const [files, setFiles] = useState<GitHubFile[]>([]);
+  const [branches, setBranches] = useState<GitHubBranch[]>([]);
+  const [commits, setCommits] = useState<GitHubCommit[]>([]);
+  const [pullRequests, setPullRequests] = useState<GitHubPullRequest[]>([]);
   const [filePath, setFilePath] = useState('');
   const [fileContent, setFileContent] = useState('');
   const [fileSha, setFileSha] = useState('');
@@ -187,6 +215,37 @@ export function GitHubView({ onSendToChat, initialProject }: GitHubViewProps) {
     } finally {
       setBusy('');
     }
+  };
+
+  const refreshRepositoryActivity = () => {
+    if (!selectedRepository) return;
+    void run('repository-activity', async () => {
+      const repositoryId = String(selectedRepository.id);
+      const branch = workingBranch || selectedRepository.defaultBranch;
+      const [branchData, commitData, pullRequestData] = await Promise.all([
+        requestJson<{ branches: GitHubBranch[] }>(`/branches?repositoryId=${repositoryId}`),
+        requestJson<{ commits: GitHubCommit[] }>(
+          `/commits?repositoryId=${repositoryId}&branch=${encodeURIComponent(branch)}`
+        ),
+        requestJson<{ pullRequests: GitHubPullRequest[] }>(
+          `/pull-requests?repositoryId=${repositoryId}&state=all`
+        ),
+      ]);
+      setBranches(branchData.branches);
+      setCommits(commitData.commits);
+      setPullRequests(pullRequestData.pullRequests);
+    });
+  };
+
+  const selectBranch = (branch: string) => {
+    setWorkingBranch(branch);
+    if (!selectedRepository) return;
+    void run('branch-commits', async () => {
+      const result = await requestJson<{ commits: GitHubCommit[] }>(
+        `/commits?repositoryId=${selectedRepository.id}&branch=${encodeURIComponent(branch)}`
+      );
+      setCommits(result.commits);
+    });
   };
 
   const refreshActions = () => {
@@ -514,6 +573,9 @@ export function GitHubView({ onSendToChat, initialProject }: GitHubViewProps) {
                   onChange={(event) => {
                     setSelectedRepoId(event.target.value);
                     setFiles([]);
+                    setBranches([]);
+                    setCommits([]);
+                    setPullRequests([]);
                     setFilePath('');
                     setFileContent('');
                     setFileSha('');
@@ -606,6 +668,95 @@ export function GitHubView({ onSendToChat, initialProject }: GitHubViewProps) {
                     </div>
                   </section>
                 </div>
+              )}
+
+              {selectedRepository && (
+                <section className={`${cardClass} space-y-4`}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-semibold">Branches, commits & pull requests</h2>
+                      <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                        Live repository activity from {selectedRepository.fullName}.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className={secondaryButtonClass}
+                      onClick={refreshRepositoryActivity}
+                      disabled={Boolean(busy)}
+                    >
+                      <RefreshCw size={15} /> Refresh activity
+                    </button>
+                  </div>
+                  <div className="grid gap-4 lg:grid-cols-3">
+                    <div className="space-y-2">
+                      <h3 className="text-sm font-semibold">Branches</h3>
+                      {branches.length === 0 ? (
+                        <p className="text-xs text-[var(--text-secondary)]">Refresh to list branches.</p>
+                      ) : branches.map((branch) => (
+                        <button
+                          key={branch.name}
+                          type="button"
+                          className={`block w-full rounded-md border px-3 py-2 text-left text-xs ${
+                            branch.name === workingBranch
+                              ? 'border-[var(--accent-blue)] bg-[var(--surface-subtle)]'
+                              : 'border-[var(--border-hairline)]'
+                          }`}
+                          onClick={() => selectBranch(branch.name)}
+                          title={`Commit ${branch.sha}`}
+                        >
+                          <span className="block truncate font-mono">{branch.name}</span>
+                          <span className="text-[var(--text-muted)]">
+                            {branch.protected ? 'Protected' : 'Unprotected'} · {branch.sha.slice(0, 7)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="space-y-2">
+                      <h3 className="text-sm font-semibold">
+                        Recent commits · {workingBranch || selectedRepository.defaultBranch}
+                      </h3>
+                      {commits.length === 0 ? (
+                        <p className="text-xs text-[var(--text-secondary)]">Refresh to list recent commits.</p>
+                      ) : commits.map((commit) => (
+                        <a
+                          key={commit.sha}
+                          className="block rounded-md border border-[var(--border-hairline)] px-3 py-2 hover:bg-[var(--surface-subtle)]"
+                          href={commit.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <span className="block text-xs font-medium">{commit.message.split('\n')[0]}</span>
+                          <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+                            {commit.author} · {commit.sha.slice(0, 7)}
+                            {commit.createdAt ? ` · ${new Date(commit.createdAt).toLocaleString()}` : ''}
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                    <div className="space-y-2">
+                      <h3 className="text-sm font-semibold">Pull requests</h3>
+                      {pullRequests.length === 0 ? (
+                        <p className="text-xs text-[var(--text-secondary)]">Refresh to list pull requests.</p>
+                      ) : pullRequests.map((pullRequest) => (
+                        <a
+                          key={pullRequest.number}
+                          className="block rounded-md border border-[var(--border-hairline)] px-3 py-2 hover:bg-[var(--surface-subtle)]"
+                          href={pullRequest.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <span className="block text-xs font-medium">
+                            #{pullRequest.number} · {pullRequest.title}
+                          </span>
+                          <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+                            {pullRequest.state} · {pullRequest.head} → {pullRequest.base} · {pullRequest.author}
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                </section>
               )}
 
               {selectedRepository && (

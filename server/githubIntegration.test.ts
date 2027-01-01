@@ -209,6 +209,35 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
     if (url.pathname === '/search/code') {
       return response({ total_count: 1, items: [{ name: 'README.md', path: 'README.md', sha: 'a'.repeat(40) }] });
     }
+    if (url.pathname === '/repos/acme/demo/branches' && method === 'GET') {
+      return response([
+        { name: 'main', protected: true, commit: { sha: 'b'.repeat(40) } },
+        { name: 'feature/demo', protected: false, commit: { sha: 'f'.repeat(40) } },
+      ]);
+    }
+    if (url.pathname === '/repos/acme/demo/commits' && method === 'GET') {
+      return response([{
+        sha: 'f'.repeat(40),
+        html_url: 'https://github.test/acme/demo/commit/f',
+        commit: {
+          message: 'Add project source',
+          author: { name: 'Jarvis User', date: '2027-01-01T09:00:00Z' },
+        },
+        author: { login: 'jarvis-user' },
+      }]);
+    }
+    if (url.pathname === '/repos/acme/demo/pulls' && method === 'GET') {
+      return response([{
+        number: 12,
+        title: 'Review JARVIS change',
+        state: 'open',
+        html_url: 'https://github.test/acme/demo/pull/12',
+        head: { ref: 'feature/demo' },
+        base: { ref: 'main' },
+        created_at: '2027-01-01T09:00:00Z',
+        user: { login: 'jarvis-user' },
+      }]);
+    }
     if (url.pathname === '/repos/acme/demo/actions/workflows') {
       if (denyActionsWorkflowRead) return response({ message: 'permission denied' }, 403);
       return response({
@@ -527,6 +556,42 @@ test('OAuth, repository selection, read access, denied writes, branch commits, a
       headers: { Cookie: cookieHeader },
     });
     assert.equal((await search.json() as { results: Array<{ path: string }> }).results[0].path, 'README.md');
+
+    const branches = await fetch(`${base}/api/github/branches?repositoryId=9`, {
+      headers: { Cookie: cookieHeader },
+    });
+    const branchData = (await branches.json()) as {
+      branches: Array<{ name: string; protected: boolean; sha: string }>;
+    };
+    assert.deepEqual(branchData.branches.map(({ name, protected: isProtected }) => [name, isProtected]), [
+      ['main', true],
+      ['feature/demo', false],
+    ]);
+
+    const commits = await fetch(
+      `${base}/api/github/commits?repositoryId=9&branch=feature%2Fdemo`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    const commitData = (await commits.json()) as {
+      commits: Array<{ sha: string; message: string; author: string; createdAt: string }>;
+    };
+    assert.equal(commitData.commits[0].message, 'Add project source');
+    assert.equal(commitData.commits[0].author, 'jarvis-user');
+    assert.ok(githubCalls.some(
+      (call) => call.path.includes('/commits?sha=feature%2Fdemo&per_page=30')
+    ));
+
+    const pullRequests = await fetch(
+      `${base}/api/github/pull-requests?repositoryId=9&state=all`,
+      { headers: { Cookie: cookieHeader } }
+    );
+    const pullRequestData = (await pullRequests.json()) as {
+      pullRequests: Array<{ number: number; state: string; head: string; base: string }>;
+    };
+    assert.equal(pullRequestData.pullRequests[0]?.number, 12);
+    assert.equal(pullRequestData.pullRequests[0]?.state, 'open');
+    assert.equal(pullRequestData.pullRequests[0]?.head, 'feature/demo');
+    assert.equal(pullRequestData.pullRequests[0]?.base, 'main');
 
     const csrfDenied = await fetch(`${base}/api/github/branches`, {
       method: 'POST',

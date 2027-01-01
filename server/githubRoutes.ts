@@ -335,7 +335,7 @@ async function allPages<T>(
     output.push(...pageItems);
     if (pageItems.length < 100) return output;
   }
-  throw new GitHubApiError(502, 'The authorized repository list exceeds the supported page limit.');
+  throw new GitHubApiError(502, 'The GitHub API list exceeds the supported page limit.');
 }
 
 async function availableRepositories(
@@ -864,6 +864,134 @@ export function createGitHubRouter(options: GitHubRouterOptions): Router {
         committedFiles: commits.map(({ path }) => path),
         note: 'GitHub creates one commit per scaffold file; inspect the branch before retrying to avoid duplicate-path conflicts.',
       });
+    }
+  });
+
+  router.get('/branches', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedRepository(session, req.query.repositoryId);
+      if (!repository) {
+        res.status(403).json({ error: 'Select an authorized repository first.' });
+        return;
+      }
+      if (!['read', 'write'].includes(repository.installationPermissions.contents ?? '')) {
+        res.status(403).json({ error: 'The installed GitHub App needs Contents: read permission to list branches.' });
+        return;
+      }
+      const branches = await allPages<{
+        name: string;
+        protected: boolean;
+        commit: { sha: string };
+      }>(repoApiPath(repository, '/branches'), session, fetcher);
+      res.json({
+        branches: branches.map(({ name, protected: isProtected, commit }) => ({
+          name,
+          protected: isProtected,
+          sha: commit.sha,
+        })),
+      });
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/commits', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedRepository(session, req.query.repositoryId);
+      if (!repository) {
+        res.status(403).json({ error: 'Select an authorized repository first.' });
+        return;
+      }
+      if (!['read', 'write'].includes(repository.installationPermissions.contents ?? '')) {
+        res.status(403).json({ error: 'The installed GitHub App needs Contents: read permission to list commits.' });
+        return;
+      }
+      const branch = typeof req.query.branch === 'string'
+        ? safeBranchName(req.query.branch)
+        : repository.defaultBranch;
+      if (!branch) {
+        res.status(400).json({ error: 'Choose a valid branch name.' });
+        return;
+      }
+      const commits = await githubRequest<Array<{
+        sha: string;
+        html_url: string;
+        commit: {
+          message: string;
+          author?: { name?: string; date?: string } | null;
+        };
+        author?: { login?: string } | null;
+      }>>(
+        session,
+        repoApiPath(repository, `/commits?sha=${encodeURIComponent(branch)}&per_page=30`),
+        {},
+        fetcher
+      );
+      res.json({
+        commits: commits.map(({ sha, html_url, commit, author }) => ({
+          sha,
+          url: html_url,
+          message: commit.message,
+          author: author?.login ?? commit.author?.name ?? 'Unknown',
+          createdAt: commit.author?.date ?? null,
+        })),
+      });
+    } catch (error) {
+      respondWithGitHubError(res, error);
+    }
+  });
+
+  router.get('/pull-requests', async (req, res) => {
+    try {
+      const session = await activeSession(req, res, config, sessions, fetcher);
+      if (!session) return;
+      const repository = selectedRepository(session, req.query.repositoryId);
+      if (!repository) {
+        res.status(403).json({ error: 'Select an authorized repository first.' });
+        return;
+      }
+      if (!['read', 'write'].includes(repository.installationPermissions.pull_requests ?? '')) {
+        res.status(403).json({ error: 'The installed GitHub App needs Pull requests: read permission to list pull requests.' });
+        return;
+      }
+      const state = typeof req.query.state === 'string' ? req.query.state : 'open';
+      if (!['open', 'closed', 'all'].includes(state)) {
+        res.status(400).json({ error: 'Choose open, closed, or all pull requests.' });
+        return;
+      }
+      const pullRequests = await githubRequest<Array<{
+        number: number;
+        title: string;
+        state: string;
+        html_url: string;
+        head: { ref: string };
+        base: { ref: string };
+        created_at: string;
+        user?: { login?: string } | null;
+      }>>(
+        session,
+        repoApiPath(repository, `/pulls?state=${state}&per_page=30`),
+        {},
+        fetcher
+      );
+      res.json({
+        pullRequests: pullRequests.map((pullRequest) => ({
+          number: pullRequest.number,
+          title: pullRequest.title,
+          state: pullRequest.state,
+          url: pullRequest.html_url,
+          head: pullRequest.head.ref,
+          base: pullRequest.base.ref,
+          createdAt: pullRequest.created_at,
+          author: pullRequest.user?.login ?? 'Unknown',
+        })),
+      });
+    } catch (error) {
+      respondWithGitHubError(res, error);
     }
   });
 
