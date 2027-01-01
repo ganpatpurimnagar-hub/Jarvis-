@@ -34,6 +34,7 @@ import { THEMES } from './shared/themes.ts';
 import { createGitHubRouter } from './server/githubRoutes.ts';
 import { SessionStore } from './server/sessionStore.ts';
 import { createAiIntegrationsRouter } from './server/aiIntegrations.ts';
+import { AiStoreStore } from './server/aiStoreStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,6 +55,10 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
 const githubSessions = new SessionStore(process.env.SESSION_ENCRYPTION_KEY);
+const aiStore = new AiStoreStore(
+  process.env.SESSION_ENCRYPTION_KEY,
+  process.env.AI_STORE_STATE_PATH?.trim() || path.resolve(__dirname, '.data/ai-store-state.json')
+);
 app.use(
   '/api/integrations',
   createAiIntegrationsRouter({
@@ -64,6 +69,7 @@ app.use(
     },
     sessions: githubSessions,
     gemini: ai,
+    store: aiStore,
   })
 );
 app.use(

@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import type { GoogleGenAI } from '@google/genai';
 import { cookieValue, getAppOrigin, SESSION_COOKIE } from './oauthHelpers.ts';
 import { SessionStore } from './sessionStore.ts';
+import { AiStoreStore } from './aiStoreStore.ts';
 
 const INSTALLABLE_PROVIDERS = new Set(['google-gemini', 'openai-api']);
 const OPENAI_MODELS = new Set(['gpt-4.1-mini', 'gpt-4o-mini']);
@@ -36,6 +37,7 @@ export interface AiIntegrationsOptions {
     prompt: string
   ) => Promise<string>;
   now?: () => number;
+  store: AiStoreStore;
 }
 
 interface CatalogProvider {
@@ -59,12 +61,9 @@ interface CatalogProvider {
 }
 
 export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Router {
-  const { config, sessions } = options;
+  const { config, sessions, store } = options;
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? Date.now;
-  const installedProviders = new Set<string>();
-  const lastSuccessfulConnections = new Map<string, string>();
-  const promptPermissions = new Map<string, boolean>();
   const rateWindows = new Map<string, { startedAt: number; count: number }>();
   const router = Router();
 
@@ -91,6 +90,8 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
     const githubConnected = Boolean(getGithubSession(req));
     const geminiConfigured = Boolean(config.geminiApiKey?.trim() && options.gemini);
     const openAiConfigured = Boolean(config.openAiApiKey?.trim());
+    const geminiState = store.getProvider('google-gemini');
+    const openAiState = store.getProvider('openai-api');
     return [
       {
         id: 'google-gemini',
@@ -100,17 +101,17 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
         description: 'Google Gemini API adapter using JARVIS server-side credentials.',
         capabilities: ['multi-turn chat', 'model selection'],
         authMethod: 'Server environment secret: GEMINI_API_KEY',
-        installed: installedProviders.has('google-gemini'),
+        installed: geminiState.installed,
         configured: geminiConfigured,
-        connected: Boolean(lastSuccessfulConnections.has('google-gemini')),
+        connected: geminiState.connected,
         model: 'gemini-helium',
         models: ['gemini-helium'],
         permissions: ['send selected prompt and conversation history'],
-        allowedToReceivePrompts: promptPermissions.get('google-gemini') ?? false,
-        lastSuccessfulConnection: lastSuccessfulConnections.get('google-gemini') ?? null,
+        allowedToReceivePrompts: geminiState.allowedToReceivePrompts,
+        lastSuccessfulConnection: geminiState.lastSuccessfulConnection,
         health: !geminiConfigured
           ? 'not_configured'
-          : lastSuccessfulConnections.has('google-gemini')
+          : geminiState.connected
             ? 'available'
             : 'unknown',
         ...(!geminiConfigured ? { unavailableReason: 'GEMINI_API_KEY is not configured on the server.' } : {}),
@@ -123,17 +124,17 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
         description: 'OpenAI API adapter. This is an API-key integration, not a ChatGPT account connector.',
         capabilities: ['multi-turn chat', 'model selection'],
         authMethod: 'Server environment secret: OPENAI_API_KEY',
-        installed: installedProviders.has('openai-api'),
+        installed: openAiState.installed,
         configured: openAiConfigured,
-        connected: Boolean(lastSuccessfulConnections.has('openai-api')),
+        connected: openAiState.connected,
         model: 'gpt-4.1-mini',
         models: [...OPENAI_MODELS],
         permissions: ['send selected prompt and conversation history'],
-        allowedToReceivePrompts: promptPermissions.get('openai-api') ?? false,
-        lastSuccessfulConnection: lastSuccessfulConnections.get('openai-api') ?? null,
+        allowedToReceivePrompts: openAiState.allowedToReceivePrompts,
+        lastSuccessfulConnection: openAiState.lastSuccessfulConnection,
         health: !openAiConfigured
           ? 'not_configured'
-          : lastSuccessfulConnections.has('openai-api')
+          : openAiState.connected
             ? 'available'
             : 'unknown',
         ...(!openAiConfigured ? { unavailableReason: 'OPENAI_API_KEY is not configured on the server.' } : {}),
@@ -215,8 +216,14 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
       res.status(404).json({ error: 'This provider has no installable JARVIS adapter.' });
       return;
     }
-    installedProviders.add(providerId);
-    res.json({ installed: true, providerId });
+    try {
+      store.updateProvider(providerId, { installed: true });
+      res.json({ installed: true, providerId });
+    } catch (error) {
+      res.status(503).json({
+        error: error instanceof Error ? error.message : 'AI Store persistent storage is unavailable.',
+      });
+    }
   });
 
   router.delete('/:providerId/install', (req, res) => {
@@ -225,10 +232,19 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
       res.status(404).json({ error: 'This provider has no removable JARVIS adapter.' });
       return;
     }
-    installedProviders.delete(providerId);
-    lastSuccessfulConnections.delete(providerId);
-    promptPermissions.delete(providerId);
-    res.json({ installed: false, providerId });
+    try {
+      store.updateProvider(providerId, {
+        installed: false,
+        connected: false,
+        allowedToReceivePrompts: false,
+        lastSuccessfulConnection: null,
+      });
+      res.json({ installed: false, providerId });
+    } catch (error) {
+      res.status(503).json({
+        error: error instanceof Error ? error.message : 'AI Store persistent storage is unavailable.',
+      });
+    }
   });
 
   router.post('/:providerId/disconnect', (req, res) => {
@@ -237,9 +253,17 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
       res.status(404).json({ error: 'This provider has no disconnectable JARVIS adapter.' });
       return;
     }
-    lastSuccessfulConnections.delete(providerId);
-    promptPermissions.delete(providerId);
-    res.json({ connected: false, providerId });
+    try {
+      store.updateProvider(providerId, {
+        connected: false,
+        allowedToReceivePrompts: false,
+      });
+      res.json({ connected: false, providerId });
+    } catch (error) {
+      res.status(503).json({
+        error: error instanceof Error ? error.message : 'AI Store persistent storage is unavailable.',
+      });
+    }
   });
 
   router.put('/:providerId/permissions', (req, res) => {
@@ -252,18 +276,27 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
       res.status(400).json({ error: 'Set allowSelectedConversation to true or false.' });
       return;
     }
+    const providerState = store.getProvider(providerId);
     if (
       req.body.allowSelectedConversation &&
-      (!installedProviders.has(providerId) || !lastSuccessfulConnections.has(providerId))
+      (!providerState.installed || !providerState.connected)
     ) {
       res.status(409).json({ error: 'Install and connect this provider before granting conversation access.' });
       return;
     }
-    promptPermissions.set(providerId, req.body.allowSelectedConversation);
-    res.json({
-      providerId,
-      allowSelectedConversation: promptPermissions.get(providerId) ?? false,
-    });
+    try {
+      store.updateProvider(providerId, {
+        allowedToReceivePrompts: req.body.allowSelectedConversation,
+      });
+      res.json({
+        providerId,
+        allowSelectedConversation: req.body.allowSelectedConversation,
+      });
+    } catch (error) {
+      res.status(503).json({
+        error: error instanceof Error ? error.message : 'AI Store persistent storage is unavailable.',
+      });
+    }
   });
 
   router.post('/:providerId/connect', async (req, res) => {
@@ -286,11 +319,17 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
     }
     try {
       await generate(provider.id, provider.model ?? '', [], 'Reply with the single word CONNECTED.');
-      lastSuccessfulConnections.set(provider.id, new Date(now()).toISOString());
+      const connectedAt = new Date(now()).toISOString();
+      store.updateProvider(provider.id, {
+        installed: true,
+        connected: true,
+        allowedToReceivePrompts: store.getProvider(provider.id).allowedToReceivePrompts,
+        lastSuccessfulConnection: connectedAt,
+      });
       res.json({
         connected: true,
         providerId: provider.id,
-        lastSuccessfulConnection: lastSuccessfulConnections.get(provider.id),
+        lastSuccessfulConnection: connectedAt,
       });
     } catch (error) {
       res.status(providerStatus(error)).json({
@@ -362,7 +401,10 @@ export function createAiIntegrationsRouter(options: AiIntegrationsOptions): Rout
         }
         try {
           const result = await generate(providerId, model, history, prompt.trim());
-          lastSuccessfulConnections.set(providerId, new Date(now()).toISOString());
+          store.updateProvider(providerId, {
+            connected: true,
+            lastSuccessfulConnection: new Date(now()).toISOString(),
+          });
           return {
             providerId,
             agentId: provider.agentId,

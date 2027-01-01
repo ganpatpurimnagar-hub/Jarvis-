@@ -41,6 +41,18 @@ confirmed branch creation, file commits on non-default branches, and pull reques
 write is bound to a selected installed repository and rechecked against the App's installation
 permissions. JARVIS does not merge pull requests or write to `main`/the repository default branch.
 
+#### GitHub OAuth verification
+Live verification requires real `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_URL`, and
+`SESSION_ENCRYPTION_KEY` values in the server environment. Start by opening
+`https://<app-host>/api/github/connect`, complete the official GitHub App authorization page, and
+confirm `/api/github/status` reports `connected: true`. Then install the App on a disposable test
+repository, select it, and verify repository listing, file read, code search, branch creation, file
+commit, and PR creation through the UI. A write must be attempted only on an explicitly created
+feature branch. Revoke/disconnect and confirm the session and repository selection are cleared.
+These steps require credentials supplied through the deployment secret manager; they must not be
+sent in chat or committed to source. Automated tests cover these flows with a mock GitHub API;
+they do not claim a real OAuth callback succeeded unless a live callback was observed.
+
 ### AI Store and provider adapters
 The **AI Store** tab uses bundled server adapters; it does not download proprietary models. The
 Gemini adapter uses the existing `GEMINI_API_KEY` and Gemini Interactions API. The optional OpenAI
@@ -53,7 +65,11 @@ history support where listed.
 Provider API keys are configured only in the server's environment/secrets manager; there is no
 browser key-entry or key-storage UI. The integration endpoints never return the keys. Configure
 `OPENAI_API_KEY` only when OpenAI API use is intended; provider usage may incur charges. Bundled
-adapter installation/connection state is held in server memory and resets when the server restarts.
+adapter installation/connection state is AES-256-GCM encrypted and atomically persisted at
+`AI_STORE_STATE_PATH` (default `.data/ai-store-state.json`) using `SESSION_ENCRYPTION_KEY`. State
+survives server restarts and is never written as plaintext. The directory and state file are
+permission-restricted. Removing or changing the encryption key makes existing encrypted state
+unrecoverable and it must be removed/restored together with the key.
 Disconnect disables the provider agent but does not revoke or erase its environment-managed key.
 ChatGPT account login and a general-purpose GitHub Copilot external agent runtime are marked
 unavailable because those are not supported public authentication/API interfaces for this app.

@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import express from 'express';
 import { createAiIntegrationsRouter } from './aiIntegrations.ts';
 import { SessionStore } from './sessionStore.ts';
+import { AiStoreStore } from './aiStoreStore.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -13,6 +17,11 @@ function json(data: unknown, status = 200): Response {
 }
 
 test('AI Store reports real provider availability without exposing configured keys', async () => {
+  const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-ai-store-catalog-'));
+  const store = new AiStoreStore(
+    'test-session-encryption-key-with-at-least-32-bytes',
+    path.join(tempDirectory, 'state.json')
+  );
   const app = express();
   app.use(express.json());
   app.use(
@@ -21,6 +30,7 @@ test('AI Store reports real provider availability without exposing configured ke
       config: {},
       sessions: new SessionStore(undefined),
       gemini: null,
+      store,
     })
   );
   const server = createServer(app);
@@ -57,10 +67,16 @@ test('AI Store reports real provider availability without exposing configured ke
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))
     );
+    fs.rmSync(tempDirectory, { recursive: true, force: true });
   }
 });
 
 test('bundled providers install, verify server credentials, run real adapter requests, disconnect and reconnect', async () => {
+  const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-ai-store-integration-'));
+  const store = new AiStoreStore(
+    'test-session-encryption-key-with-at-least-32-bytes',
+    path.join(tempDirectory, 'state.json')
+  );
   const requests: Array<{ url: string; authorization: string | null; body?: string }> = [];
   const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -88,6 +104,7 @@ test('bundled providers install, verify server credentials, run real adapter req
       sessions: new SessionStore('test-session-encryption-key-with-at-least-32-bytes'),
       gemini: {} as never,
       fetcher: mockFetch,
+      store,
       generateGemini: async (model, history, prompt) => {
         geminiInputs.push({ model, history, prompt });
         return `Gemini response ${geminiInputs.length}`;
@@ -237,5 +254,46 @@ test('bundled providers install, verify server credentials, run real adapter req
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))
     );
+    fs.rmSync(tempDirectory, { recursive: true, force: true });
   }
+});
+
+test('encrypted AI Store state survives restart and rejects unauthorized/cross-origin mutations', () => {
+  const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-ai-store-persistence-'));
+  const statePath = path.join(tempDirectory, 'ai-store.json');
+  const key = 'test-session-encryption-key-with-at-least-32-bytes';
+  const firstStore = new AiStoreStore(key, statePath);
+
+  firstStore.updateProvider('openai-api', {
+    installed: true,
+    connected: true,
+    allowedToReceivePrompts: true,
+    lastSuccessfulConnection: '2027-01-01T09:00:00.000Z',
+  });
+  assert.equal(fs.statSync(statePath).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(statePath, 'utf8').includes('openai-api'), false);
+
+  const restartedStore = new AiStoreStore(key, statePath);
+  assert.deepEqual(restartedStore.getProvider('openai-api'), {
+    installed: true,
+    connected: true,
+    allowedToReceivePrompts: true,
+    lastSuccessfulConnection: '2027-01-01T09:00:00.000Z',
+  });
+
+  restartedStore.updateProvider('openai-api', {
+    connected: false,
+    allowedToReceivePrompts: false,
+  });
+  assert.equal(restartedStore.getProvider('openai-api').connected, false);
+  assert.equal(restartedStore.getProvider('openai-api').installed, true);
+
+  restartedStore.updateProvider('openai-api', { connected: true, allowedToReceivePrompts: true });
+  assert.equal(restartedStore.getProvider('openai-api').connected, true);
+
+  assert.throws(
+    () => new AiStoreStore('different-encryption-key-with-at-least-32-bytes', statePath),
+    /could not be decrypted/
+  );
+  fs.rmSync(tempDirectory, { recursive: true, force: true });
 });
