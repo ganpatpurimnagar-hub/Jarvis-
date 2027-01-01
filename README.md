@@ -33,8 +33,11 @@ Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_URL`, and a random
 For example, generate the encryption key with `openssl rand -base64 48`. Never put real values in
 `.env.example`, frontend variables, logs, or commits. Configure the GitHub App callback URL to the
 exact host used by `APP_URL`. Production must use HTTPS. The server stores access/refresh tokens
-encrypted in its in-memory session store, and the browser receives only an expiring HttpOnly,
-Secure, SameSite=Lax session cookie. Server restarts invalidate sessions; users can reconnect.
+and session metadata in an AES-256-GCM encrypted file at `GITHUB_SESSION_STORE_PATH` (default
+`.data/github-sessions.json`); the directory and file are restricted to the server user. The browser
+receives only an expiring HttpOnly, Secure, SameSite=Lax session cookie. Sessions survive server
+restarts while their tokens remain valid, provided the same encryption key and persistent storage
+are retained. Expired or revoked sessions must reconnect.
 
 The GitHub tab provides repository browsing, source reading and code search, plus explicitly
 confirmed branch creation, file commits on non-default branches, and pull request creation. Every

@@ -54,7 +54,11 @@ const ai = geminiApiKey
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
-const githubSessions = new SessionStore(process.env.SESSION_ENCRYPTION_KEY);
+const githubSessions = new SessionStore(
+  process.env.SESSION_ENCRYPTION_KEY,
+  process.env.GITHUB_SESSION_STORE_PATH?.trim() ||
+    path.resolve(__dirname, '.data/github-sessions.json')
+);
 const aiStore = new AiStoreStore(
   process.env.SESSION_ENCRYPTION_KEY,
   process.env.AI_STORE_STATE_PATH?.trim() || path.resolve(__dirname, '.data/ai-store-state.json')

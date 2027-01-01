@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import express from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createGitHubRouter } from './githubRoutes.ts';
 import { SessionStore } from './sessionStore.ts';
 
@@ -17,24 +20,64 @@ function response(data: unknown, status = 200): Response {
 
 test('session persistence, expiry, and encryption-key requirement', () => {
   const now = 1_800_000_000_000;
-  const store = new SessionStore(SESSION_KEY);
-  assert.equal(store.configured, true);
-  const session = store.create(
-    {
-      login: 'jarvis-user',
-      avatarUrl: '',
-      csrfToken: 'csrf-token',
-      repositories: [],
-      accessToken: 'private-access-token',
-      refreshToken: 'private-refresh-token',
-      expiresAt: now + 60_000,
-    },
-    now
-  );
-  assert.equal(store.get(session.id, now)?.accessToken, 'private-access-token');
-  assert.equal(store.get(session.id, now + 59_999)?.login, 'jarvis-user');
-  assert.equal(store.get(session.id, now + 60_000), null);
-  assert.equal(new SessionStore('too-short').configured, false);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-github-sessions-'));
+  const filePath = path.join(directory, 'sessions.json');
+  try {
+    const store = new SessionStore(SESSION_KEY, filePath);
+    assert.equal(store.configured, true);
+    const session = store.create(
+      {
+        login: 'jarvis-user',
+        avatarUrl: '',
+        csrfToken: 'csrf-token',
+        repositories: [],
+        accessToken: 'private-access-token',
+        refreshToken: 'private-refresh-token',
+        expiresAt: now + 60_000,
+      },
+      now
+    );
+    assert.equal(store.get(session.id, now)?.accessToken, 'private-access-token');
+    assert.equal(store.get(session.id, now + 59_999)?.login, 'jarvis-user');
+    store.update({
+      ...session,
+      repositories: [{
+        id: 9,
+        fullName: 'acme/demo',
+        defaultBranch: 'main',
+        installationId: 77,
+        installationPermissions: { contents: 'write' },
+      }],
+    });
+    assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
+    assert.equal(fs.readFileSync(filePath, 'utf8').includes('private-access-token'), false);
+
+    const restartedStore = new SessionStore(SESSION_KEY, filePath);
+    assert.equal(restartedStore.get(session.id, now)?.accessToken, 'private-access-token');
+    assert.equal(restartedStore.get(session.id, now)?.repositories[0]?.fullName, 'acme/demo');
+    assert.throws(
+      () => new SessionStore('different-encryption-key-with-at-least-32-bytes', filePath),
+      /could not be decrypted/
+    );
+    assert.equal(restartedStore.get(session.id, now + 60_000), null);
+
+    const removable = restartedStore.create(
+      {
+        login: 'jarvis-user',
+        avatarUrl: '',
+        csrfToken: 'csrf-token',
+        repositories: [],
+        accessToken: 'another-private-token',
+        expiresAt: now + 120_000,
+      },
+      now
+    );
+    assert.ok(restartedStore.delete(removable.id));
+    assert.equal(new SessionStore(SESSION_KEY, filePath).get(removable.id, now), null);
+    assert.equal(new SessionStore('too-short').configured, false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('OAuth, repository selection, read access, denied writes, branch commits, and pull requests', async () => {
