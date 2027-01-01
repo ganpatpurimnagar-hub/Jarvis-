@@ -33,6 +33,7 @@ import {
 import { THEMES } from './shared/themes.ts';
 import { createGitHubRouter } from './server/githubRoutes.ts';
 import { SessionStore } from './server/sessionStore.ts';
+import { createAiIntegrationsRouter } from './server/aiIntegrations.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,6 +54,18 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
 const githubSessions = new SessionStore(process.env.SESSION_ENCRYPTION_KEY);
+app.use(
+  '/api/integrations',
+  createAiIntegrationsRouter({
+    config: {
+      geminiApiKey,
+      openAiApiKey: process.env.OPENAI_API_KEY?.trim(),
+      appUrl: process.env.APP_URL?.trim(),
+    },
+    sessions: githubSessions,
+    gemini: ai,
+  })
+);
 app.use(
   '/api/github',
   createGitHubRouter({

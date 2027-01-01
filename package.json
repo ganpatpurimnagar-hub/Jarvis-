@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:github": "tsx --test server/githubIntegration.test.ts"
+    "test:github": "tsx --test server/githubIntegration.test.ts",
+    "test:integrations": "tsx --test server/aiIntegrations.test.ts",
+    "test": "npm run test:github && npm run test:integrations"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

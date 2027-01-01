@@ -18,6 +18,7 @@ import { ActivityView } from './components/ActivityView.tsx';
 import { ArchitectureView } from './components/ArchitectureView.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { GitHubView } from './components/GitHubView.tsx';
+import { AiStoreView } from './components/AiStoreView.tsx';
 import {
   clearAllWorkspaceData,
   ConversationThread,
@@ -529,7 +530,7 @@ export default function App() {
       applyThemeById(themeTarget);
     } else if (action.type === 'NAVIGATE_TAB') {
       const tabTarget = String(action.payload.tab ?? '').toLowerCase();
-      if (['chat', 'activity', 'registry', 'architecture', 'github', 'settings'].includes(tabTarget)) {
+      if (['chat', 'activity', 'registry', 'architecture', 'github', 'ai-store', 'settings'].includes(tabTarget)) {
         setActiveTab(tabTarget as NavTab);
       }
     } else if (action.type === 'REQUEST_APPROVAL') {
@@ -650,6 +651,10 @@ export default function App() {
         {activeTab === 'architecture' && <ArchitectureView />}
 
         {activeTab === 'github' && <GitHubView onSendToChat={handleRunInChat} />}
+
+        {activeTab === 'ai-store' && (
+          <AiStoreView onNavigateToGitHub={() => setActiveTab('github')} />
+        )}
 
         {activeTab === 'settings' && (
           <SettingsView

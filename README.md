@@ -17,7 +17,7 @@ JARVIS AI is a modular personal AI assistant featuring one central Hindi, Hingli
 2. Set `GEMINI_API_KEY` in your server environment (never commit real keys or expose them to client code).
 3. Configure GitHub App OAuth as described below, if GitHub access is wanted.
 4. Run development server: `npm run dev`
-5. Type-check, test the GitHub integration, and build: `npm run lint && npm run test:github && npm run build`
+5. Type-check, test integrations, and build: `npm run lint && npm test && npm run build`
 
 ### GitHub App connection
 Create a **GitHub App** (not a classic OAuth App) and configure its user authorization callback as
@@ -40,6 +40,26 @@ The GitHub tab provides repository browsing, source reading and code search, plu
 confirmed branch creation, file commits on non-default branches, and pull request creation. Every
 write is bound to a selected installed repository and rechecked against the App's installation
 permissions. JARVIS does not merge pull requests or write to `main`/the repository default branch.
+
+### AI Store and provider adapters
+The **AI Store** tab uses bundled server adapters; it does not download proprietary models. The
+Gemini adapter uses the existing `GEMINI_API_KEY` and Gemini Interactions API. The optional OpenAI
+adapter uses `OPENAI_API_KEY` and the official OpenAI Chat Completions API; it is separate from
+ChatGPT consumer-account login. The UI's Connect action makes a real provider request before
+marking that adapter connected. Once connected, these provider adapters can be selected as
+additional agents individually or together for response comparison, with model and multi-turn
+history support where listed.
+
+Provider API keys are configured only in the server's environment/secrets manager; there is no
+browser key-entry or key-storage UI. The integration endpoints never return the keys. Configure
+`OPENAI_API_KEY` only when OpenAI API use is intended; provider usage may incur charges. Bundled
+adapter installation/connection state is held in server memory and resets when the server restarts.
+Disconnect disables the provider agent but does not revoke or erase its environment-managed key.
+ChatGPT account login and a general-purpose GitHub Copilot external agent runtime are marked
+unavailable because those are not supported public authentication/API interfaces for this app.
+The existing GitHub App repository connector remains separately managed in the **GitHub** tab and
+is surfaced in AI Store management. This release's additional AI adapters do not implement
+provider tool/function calling.
 
 ## Free vs Metered Dependencies
 - **Free & Open Source:** React, Vite, Tailwind CSS, Express, Lucide Icons, browser Web Speech API (OS/browser dependent), localStorage / Android Room / DataStore.
